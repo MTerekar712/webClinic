@@ -15,18 +15,28 @@ const createApp = () => {
   app.set('trust proxy', 1);
   app.use(helmet());
 
+  const normalizeOrigin = (url) => (url ? url.trim().replace(/\/+$/, '') : '');
+
   const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
     .split(',')
-    .map((o) => o.trim())
+    .map(normalizeOrigin)
     .filter(Boolean);
+
+  // Ensure deployed Vercel production origin is allowed
+  if (!allowedOrigins.includes('https://web-clinic-ashy.vercel.app')) {
+    allowedOrigins.push('https://web-clinic-ashy.vercel.app');
+  }
 
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin || allowedOrigins.includes(origin) || allowedOrigins.includes('*')) {
+        const cleanOrigin = normalizeOrigin(origin);
+        if (!cleanOrigin || allowedOrigins.includes(cleanOrigin) || allowedOrigins.includes('*')) {
           return callback(null, true);
         }
-        return callback(new Error('Not allowed by CORS'));
+        const corsErr = new Error('Not allowed by CORS');
+        corsErr.statusCode = 403;
+        return callback(corsErr);
       },
       credentials: true,
     })

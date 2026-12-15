@@ -18,8 +18,12 @@ const startServer = async () => {
 
     const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
       .split(',')
-      .map((o) => o.trim())
+      .map((o) => o.trim().replace(/\/+$/, ''))
       .filter(Boolean);
+
+    if (!allowedOrigins.includes('https://web-clinic-ashy.vercel.app')) {
+      allowedOrigins.push('https://web-clinic-ashy.vercel.app');
+    }
 
     const io = new Server(server, {
       cors: {
