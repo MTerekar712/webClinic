@@ -1,0 +1,88 @@
+const express = require('express');
+const { body } = require('express-validator');
+const {
+  login,
+  getProfile,
+  getDashboard,
+  getAppointments,
+  updateAppointmentStatus,
+  getReports,
+} = require('../controllers/adminController');
+const { updateSettings } = require('../controllers/settingsController');
+const { protectAdmin } = require('../middleware/authMiddleware');
+const { authLimiter } = require('../middleware/rateLimitMiddleware');
+const { WEEKDAYS } = require('../utils/dateUtils');
+
+const router = express.Router();
+
+router.post(
+  '/login',
+  authLimiter,
+  [
+    body('identifier').trim().notEmpty().withMessage('Email or username is required.'),
+    body('password').notEmpty().withMessage('Password is required.'),
+  ],
+  login
+);
+
+// All routes below require valid Admin JWT
+router.use(protectAdmin);
+
+router.get('/profile', getProfile);
+router.get('/dashboard', getDashboard);
+router.get('/appointments', getAppointments);
+
+router.patch(
+  '/appointments/:id/status',
+  [
+    body('status')
+      .isIn(['Waiting', 'In Progress', 'Completed', 'Cancelled'])
+      .withMessage('Invalid appointment status.'),
+  ],
+  updateAppointmentStatus
+);
+
+router.get('/reports', getReports);
+
+router.put(
+  '/settings',
+  [
+    body('clinicName').optional().trim().notEmpty().withMessage('Clinic name cannot be empty.'),
+    body('doctorName').optional().trim().notEmpty().withMessage('Doctor name cannot be empty.'),
+    body('specialization')
+      .optional()
+      .trim()
+      .notEmpty()
+      .withMessage('Specialization cannot be empty.'),
+    body('qualification')
+      .optional()
+      .trim()
+      .notEmpty()
+      .withMessage('Qualification cannot be empty.'),
+    body('address').optional().trim().notEmpty().withMessage('Address cannot be empty.'),
+    body('contactNumber')
+      .optional()
+      .trim()
+      .notEmpty()
+      .withMessage('Contact number cannot be empty.'),
+    body('dailyTokenLimit')
+      .optional()
+      .isInt({ min: 1, max: 500 })
+      .withMessage('Daily token limit must be between 1 and 500.'),
+    body('averageConsultationTime')
+      .optional()
+      .isInt({ min: 1, max: 120 })
+      .withMessage('Average consultation time must be between 1 and 120 minutes.'),
+    body('workingDays')
+      .optional()
+      .isArray({ min: 1 })
+      .withMessage('Select at least one working day.')
+      .custom((days) => days.every((d) => WEEKDAYS.includes(d)))
+      .withMessage('Working days contain invalid weekday names.'),
+    body('bookingEnabled').optional().isBoolean(),
+    body('futureBookingEnabled').optional().isBoolean(),
+  ],
+  updateSettings
+);
+
+module.exports = router;
