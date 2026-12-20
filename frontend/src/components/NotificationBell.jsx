@@ -27,7 +27,7 @@ export default function NotificationBell({
   const getBadgeColor = (type) => {
     if (type === 'TURN_NOW') return 'var(--success)';
     if (type === 'CANCELLED') return 'var(--danger)';
-    if (type === 'AHEAD_1' || type === 'AHEAD_3' || type === 'AHEAD_5' || type === 'TWO_AHEAD') {
+    if (['AHEAD_5', 'AHEAD_10', 'AHEAD_1', 'AHEAD_3', 'TWO_AHEAD'].includes(type)) {
       return 'var(--warning)';
     }
     return 'var(--primary)';

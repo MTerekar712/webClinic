@@ -10,6 +10,8 @@ import {
   Eye,
   AlertCircle,
   Stethoscope,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { adminApi } from '../services/api';
 import { AppointmentStatusBadge } from '../components/StatusBadge';
@@ -19,6 +21,7 @@ const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
 
 export default function AdminDashboardPage() {
   const today = getTodayIST();
+  const [activeSession, setActiveSession] = useState('morning');
   const [dashboard, setDashboard] = useState(null);
   const [appointments, setAppointments] = useState([]);
   const [dateFilter, setDateFilter] = useState(today);
@@ -35,6 +38,7 @@ export default function AdminDashboardPage() {
         adminApi.getDashboard(),
         adminApi.getAppointments({
           date: dateFilter || 'all',
+          session: activeSession,
           status: statusFilter,
           search: searchTerm.trim(),
         }),
@@ -49,7 +53,7 @@ export default function AdminDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [dateFilter, statusFilter, searchTerm]);
+  }, [dateFilter, activeSession, statusFilter, searchTerm]);
 
   useEffect(() => {
     loadData();
@@ -82,14 +86,14 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const handleCallNext = async () => {
-    if (!dashboard?.nextWaiting) return;
-    await handleStatusChange(dashboard.nextWaiting._id, 'In Progress', true);
-  };
+  const sessionData = dashboard ? dashboard[activeSession] : null;
+  const current = sessionData?.currentlyConsulting;
+  const nextWaiting = sessionData?.nextWaiting;
 
-  const stats = dashboard?.stats || {};
-  const current = dashboard?.currentlyConsulting;
-  const nextWaiting = dashboard?.nextWaiting;
+  const handleCallNext = async () => {
+    if (!nextWaiting) return;
+    await handleStatusChange(nextWaiting._id, 'In Progress', true);
+  };
 
   return (
     <div>
@@ -100,18 +104,40 @@ export default function AdminDashboardPage() {
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: 12,
-          marginBottom: 22,
+          marginBottom: 18,
         }}
       >
         <div>
-          <h1 style={{ fontSize: '1.65rem' }}>Doctor Queue & Patient Dashboard</h1>
+          <h1 style={{ fontSize: '1.65rem' }}>Doctor Queue &amp; Patient Dashboard</h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
-            Today (IST): {formatReadableDate(today)} &bull; Daily Limit: {dashboard?.dailyTokenLimit || 60}
+            Today (IST): {formatReadableDate(today)} &bull; Avg Consultation:{' '}
+            {dashboard?.averageConsultationTime || 10} mins &bull; Upcoming Future:{' '}
+            {dashboard?.upcomingFuture ?? 0}
           </p>
         </div>
         <button type="button" className="btn btn-outline btn-sm" onClick={loadData}>
           <RefreshCw size={15} />
           Refresh
+        </button>
+      </div>
+
+      {/* Independent Morning & Evening Session Tabs */}
+      <div style={{ display: 'flex', gap: 10, marginBottom: 22, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className={`btn ${activeSession === 'morning' ? 'btn-primary' : 'btn-outline'}`}
+          onClick={() => setActiveSession('morning')}
+        >
+          <Sun size={17} />
+          Morning Session (11:00 AM – 2:30 PM)
+        </button>
+        <button
+          type="button"
+          className={`btn ${activeSession === 'evening' ? 'btn-primary' : 'btn-outline'}`}
+          onClick={() => setActiveSession('evening')}
+        >
+          <Moon size={17} />
+          Evening Session (6:30 PM – 10:30 PM)
         </button>
       </div>
 
@@ -122,48 +148,56 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* Overview Stats */}
+      {/* Session Overview Stats */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))',
           gap: 14,
           marginBottom: 24,
         }}
       >
         <div className="queue-kpi">
-          <div className="queue-kpi-label">Today&apos;s Total</div>
-          <div className="queue-kpi-value">{stats.todayTotal ?? 0}</div>
+          <div className="queue-kpi-label">Session Bookings</div>
+          <div className="queue-kpi-value">{sessionData?.totalBookings ?? 0}</div>
+        </div>
+        <div className="queue-kpi">
+          <div className="queue-kpi-label">Available Tokens</div>
+          <div className="queue-kpi-value" style={{ color: 'var(--primary)' }}>
+            {sessionData?.availableTokens ?? 0}
+            <span style={{ fontSize: '0.95rem', color: 'var(--text-light)', fontWeight: 600 }}>
+              {' '}
+              / {sessionData?.capacity ?? 0}
+            </span>
+          </div>
         </div>
         <div className="queue-kpi">
           <div className="queue-kpi-label">Waiting</div>
           <div className="queue-kpi-value" style={{ color: 'var(--warning)' }}>
-            {stats.waiting ?? 0}
+            {sessionData?.waiting ?? 0}
           </div>
         </div>
         <div className="queue-kpi queue-kpi-primary">
-          <div className="queue-kpi-label">In Progress</div>
-          <div className="queue-kpi-value">{stats.inProgress ?? 0}</div>
+          <div className="queue-kpi-label">Current Patient</div>
+          <div className="queue-kpi-value">
+            {current ? current.formattedToken : 'None'}
+          </div>
         </div>
         <div className="queue-kpi">
           <div className="queue-kpi-label">Completed</div>
           <div className="queue-kpi-value" style={{ color: 'var(--success)' }}>
-            {stats.completed ?? 0}
+            {sessionData?.completed ?? 0}
           </div>
         </div>
         <div className="queue-kpi">
           <div className="queue-kpi-label">Cancelled</div>
           <div className="queue-kpi-value" style={{ color: 'var(--danger)' }}>
-            {stats.cancelled ?? 0}
+            {sessionData?.cancelled ?? 0}
           </div>
-        </div>
-        <div className="queue-kpi">
-          <div className="queue-kpi-label">Upcoming Future</div>
-          <div className="queue-kpi-value">{stats.upcomingFuture ?? 0}</div>
         </div>
       </div>
 
-      {/* Prominent Currently Consulting Section */}
+      {/* Prominent Currently Consulting Section for Active Session */}
       <div
         className="card card-elevated"
         style={{
@@ -177,9 +211,19 @@ export default function AdminDashboardPage() {
         }}
       >
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--primary)', fontWeight: 700, fontSize: '0.85rem', textTransform: 'uppercase' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              color: 'var(--primary)',
+              fontWeight: 700,
+              fontSize: '0.85rem',
+              textTransform: 'uppercase',
+            }}
+          >
             <Stethoscope size={17} />
-            Currently Consulting Patient
+            {sessionData?.label || 'Session'} — Currently Consulting
           </div>
           {current ? (
             <div style={{ marginTop: 8 }}>
@@ -192,10 +236,10 @@ export default function AdminDashboardPage() {
             </div>
           ) : (
             <div style={{ marginTop: 8, color: 'var(--text-muted)' }}>
-              No patient is currently In Progress.{' '}
+              No patient is currently In Progress in this session.{' '}
               {nextWaiting
                 ? `Next waiting: Token ${nextWaiting.formattedToken} (${nextWaiting.patientName})`
-                : 'No patients waiting today.'}
+                : 'No patients waiting in this session.'}
             </div>
           )}
         </div>
@@ -232,13 +276,15 @@ export default function AdminDashboardPage() {
               onClick={handleCallNext}
             >
               {current ? <SkipForward size={17} /> : <Play size={17} />}
-              {current ? 'Move to Next Patient' : `Call Next (Token ${nextWaiting.formattedToken})`}
+              {current
+                ? 'Move to Next Patient'
+                : `Call Next (Token ${nextWaiting.formattedToken})`}
             </button>
           )}
         </div>
       </div>
 
-      {/* Filters & Patient Management Table */}
+      {/* Filters & Patient Management Table (Strictly Scoped to Active Session) */}
       <div className="card">
         <div
           style={{
@@ -250,7 +296,9 @@ export default function AdminDashboardPage() {
             marginBottom: 18,
           }}
         >
-          <h2 style={{ fontSize: '1.2rem' }}>Patient Appointments</h2>
+          <h2 style={{ fontSize: '1.2rem' }}>
+            {activeSession === 'morning' ? 'Morning' : 'Evening'} Session Appointments
+          </h2>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
             <div style={{ position: 'relative' }}>
@@ -327,14 +375,14 @@ export default function AdminDashboardPage() {
               ) : appointments.length === 0 ? (
                 <tr>
                   <td colSpan={7} style={{ textAlign: 'center', padding: 24, color: 'var(--text-light)' }}>
-                    No appointments match the selected filters.
+                    No {activeSession} appointments match the selected filters.
                   </td>
                 </tr>
               ) : (
                 appointments.map((apt) => (
                   <tr key={apt._id}>
                     <td>
-                      <strong style={{ color: 'var(--primary)' }}>#{apt.formattedToken}</strong>
+                      <strong style={{ color: 'var(--primary)' }}>{apt.formattedToken}</strong>
                     </td>
                     <td>{apt.patientName}</td>
                     <td>{apt.mobile}</td>
@@ -396,10 +444,14 @@ export default function AdminDashboardPage() {
       {selectedPatient && (
         <div className="modal-backdrop" onClick={() => setSelectedPatient(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginBottom: 14 }}>
-              Token #{selectedPatient.formattedToken} Details
-            </h3>
+            <h3 style={{ marginBottom: 14 }}>Token {selectedPatient.formattedToken} Details</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.92rem' }}>
+              <div>
+                <strong>Session:</strong>{' '}
+                {selectedPatient.session === 'evening'
+                  ? 'Evening Session (6:30 PM – 10:30 PM)'
+                  : 'Morning Session (11:00 AM – 2:30 PM)'}
+              </div>
               <div>
                 <strong>Patient:</strong> {selectedPatient.patientName}
               </div>

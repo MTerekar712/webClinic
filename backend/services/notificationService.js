@@ -81,45 +81,49 @@ const dispatchNotification = async ({
 
 const ADVANCE_THRESHOLDS = [
   {
+    remaining: 20,
+    type: 'AHEAD_20',
+    eventKey: 'AHEAD_20',
+    title: 'Turn Approaching — 20 Ahead',
+    message: 'Your turn is approaching! 20 patients are ahead of you.',
+  },
+  {
+    remaining: 15,
+    type: 'AHEAD_15',
+    eventKey: 'AHEAD_15',
+    title: 'Plan to Arrive — 15 Ahead',
+    message: 'Only 15 patients are ahead of you. Please plan to arrive soon.',
+  },
+  {
     remaining: 10,
     type: 'AHEAD_10',
     eventKey: 'AHEAD_10',
-    title: 'Turn Approaching — 10 Ahead',
-    message: 'Your turn is approaching! 10 patients are ahead of you.',
+    title: 'Get Ready — 10 Ahead',
+    message: 'Only 10 patients are ahead of you. Please get ready.',
   },
   {
     remaining: 5,
     type: 'AHEAD_5',
     eventKey: 'AHEAD_5',
-    title: 'Get Ready — 5 Ahead',
-    message: 'Only 5 patients are ahead of you. Please get ready.',
-  },
-  {
-    remaining: 3,
-    type: 'AHEAD_3',
-    eventKey: 'AHEAD_3',
-    title: 'Almost Your Turn — 3 Ahead',
-    message: 'Only 3 patients are ahead of you.',
-  },
-  {
-    remaining: 1,
-    type: 'AHEAD_1',
-    eventKey: 'AHEAD_1',
-    title: 'You Are Next!',
-    message: 'You are next! Please be ready.',
+    title: 'Almost Your Turn — 5 Ahead',
+    message: 'Only 5 patients are ahead of you! Please be ready near the clinic.',
   },
 ];
 
 /**
- * Evaluates all affected appointments for `appointmentDate` after a status change
- * or settings update, and dispatches deduplicated real-time notifications.
- * Remaining patients are calculated from the live queue (active Waiting + In Progress),
- * never by simple token-number subtraction.
+ * Evaluates all affected appointments for `appointmentDate` and `session`
+ * after a status change or settings update, and dispatches deduplicated real-time notifications.
+ * Remaining patients are calculated from the live queue (active Waiting + In Progress)
+ * within the same date and session, never by simple token-number subtraction.
  */
-const evaluateAndNotifyQueuePatients = async (appointmentDate, changedAppointmentId = null) => {
+const evaluateAndNotifyQueuePatients = async (
+  appointmentDate,
+  session = 'morning',
+  changedAppointmentId = null
+) => {
   const [settings, appointments] = await Promise.all([
     getClinicSettings(),
-    Appointment.find({ appointmentDate }).sort({ tokenNumber: 1 }),
+    Appointment.find({ appointmentDate, session }).sort({ tokenNumber: 1 }),
   ]);
 
   const avgConsultTime = settings.averageConsultationTime || 10;
@@ -136,11 +140,12 @@ const evaluateAndNotifyQueuePatients = async (appointmentDate, changedAppointmen
       await dispatchNotification({
         appointment: changed,
         type: 'TURN_NOW',
-        title: `Token ${formatTokenNumber(changed.tokenNumber)} — Your Turn!`,
+        title: `Token ${formatTokenNumber(changed.tokenNumber, session)} — Your Turn!`,
         message: "It's your turn! Please proceed to the doctor's cabin.",
         eventKey: 'TURN_NOW',
         metadata: {
           tokenNumber: changed.tokenNumber,
+          session,
           status: changed.status,
         },
       });
@@ -150,7 +155,6 @@ const evaluateAndNotifyQueuePatients = async (appointmentDate, changedAppointmen
   // 2. Evaluate only Waiting patients (never Cancelled or Completed) for advance thresholds
   for (let idx = 0; idx < waitingList.length; idx++) {
     const apt = waitingList[idx];
-    // Live queue count: waiting patients ahead (idx) + currently consulting (1 if inProgress)
     const patientsRemaining = idx + (inProgress ? 1 : 0);
     const estimatedWaitMinutes = patientsRemaining * avgConsultTime;
 
@@ -159,12 +163,13 @@ const evaluateAndNotifyQueuePatients = async (appointmentDate, changedAppointmen
       await dispatchNotification({
         appointment: apt,
         type: matchedThreshold.type,
-        title: `Token ${formatTokenNumber(apt.tokenNumber)} — ${matchedThreshold.title}`,
+        title: `Token ${formatTokenNumber(apt.tokenNumber, session)} — ${matchedThreshold.title}`,
         message: matchedThreshold.message,
         eventKey: matchedThreshold.eventKey,
         metadata: {
           patientsRemaining,
           estimatedWaitMinutes,
+          session,
         },
       });
     }

@@ -1,6 +1,7 @@
 const express = require('express');
 const { body, query } = require('express-validator');
 const {
+  getAvailability,
   bookAppointment,
   checkAppointment,
   getAppointmentById,
@@ -10,6 +11,8 @@ const {
 const { bookingLimiter } = require('../middleware/rateLimitMiddleware');
 
 const router = express.Router();
+
+router.get('/availability', getAvailability);
 
 router.post(
   '/book',
@@ -29,6 +32,11 @@ router.post(
       .trim()
       .matches(/^\d{4}-\d{2}-\d{2}$/)
       .withMessage('Appointment date must be in YYYY-MM-DD format.'),
+    body('session')
+      .trim()
+      .toLowerCase()
+      .isIn(['morning', 'evening'])
+      .withMessage('Please select either Morning or Evening session.'),
   ],
   bookAppointment
 );

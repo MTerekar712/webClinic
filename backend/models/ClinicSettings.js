@@ -6,47 +6,70 @@ const clinicSettingsSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
-      default: 'Arogya Care Clinic',
+      default: 'Dr. Sanjay Tayade Clinic',
     },
     doctorName: {
       type: String,
       required: true,
       trim: true,
-      default: 'Dr. Rajesh Sharma',
+      default: 'Dr. Sanjay Tayade',
     },
     specialization: {
       type: String,
       required: true,
       trim: true,
-      default: 'Consultant General Physician & Diabetologist',
+      default: 'General Physician & Family Medicine',
     },
     qualification: {
       type: String,
       required: true,
       trim: true,
-      default: 'MBBS, MD (Internal Medicine)',
+      default: 'MBBS',
     },
     address: {
       type: String,
       required: true,
       trim: true,
-      default: '204, Health Plaza, MG Road, Pune, Maharashtra 411001',
+      default:
+        'Shop No. 01, Chitrakut Co-Operative Housing Society, Near Shiv Sena Shaka - 166, GTB Nagar, Mumbai, Maharashtra',
     },
     contactNumber: {
       type: String,
       required: true,
       trim: true,
-      default: '+91 98765 43210',
+      default: '+91 98920 52395',
+    },
+    googleMapsUrl: {
+      type: String,
+      trim: true,
+      default:
+        'https://www.google.com/maps/search/?api=1&query=Dr.+Sanjay+Tayade+Clinic,+Shop+No.+01,+Chitrakut+Co-Operative+Housing+Society,+Near+Shiv+Sena+Shaka+166,+GTB+Nagar,+Mumbai,+Maharashtra',
+    },
+    morningStartTime: {
+      type: String,
+      default: '11:00',
+    },
+    morningEndTime: {
+      type: String,
+      default: '14:30',
+    },
+    eveningStartTime: {
+      type: String,
+      default: '18:30',
+    },
+    eveningEndTime: {
+      type: String,
+      default: '22:30',
     },
     openingTime: {
       type: String,
       required: true,
-      default: '09:00',
+      default: '11:00',
     },
     closingTime: {
       type: String,
       required: true,
-      default: '20:00',
+      default: '22:30',
     },
     workingDays: {
       type: [String],
@@ -57,7 +80,21 @@ const clinicSettingsSchema = new mongoose.Schema(
       required: true,
       min: 1,
       max: 500,
-      default: 60,
+      default: 45,
+    },
+    morningTokenLimit: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: 500,
+      default: 21,
+    },
+    eveningTokenLimit: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: 500,
+      default: 24,
     },
     averageConsultationTime: {
       type: Number,
@@ -71,10 +108,6 @@ const clinicSettingsSchema = new mongoose.Schema(
       default: true,
     },
     futureBookingEnabled: {
-      type: Boolean,
-      default: true,
-    },
-    whatsappEnabled: {
       type: Boolean,
       default: true,
     },

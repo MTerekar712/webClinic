@@ -5,13 +5,15 @@ const {
   getNotificationsForAppointment,
 } = require('../services/notificationService');
 const { getTodayIST, isValidDateString } = require('../utils/dateUtils');
+const { isValidSession, getDefaultActiveSessionIST } = require('../utils/sessionUtils');
 
 let ioInstance = null;
+
+const getRoomName = (dateStr, session) => `queue:${dateStr}:${session}`;
 
 const initSocket = (io) => {
   ioInstance = io;
 
-  // Register patient room emitter for notificationService
   registerPatientEmitter((appointmentId, eventName, payload) => {
     if (!ioInstance) return;
     ioInstance.to(`patient:${appointmentId}`).emit(eventName, payload);
@@ -19,37 +21,40 @@ const initSocket = (io) => {
 
   io.on('connection', async (socket) => {
     const requestedDate = socket.handshake.query?.date;
+    const requestedSession = socket.handshake.query?.session;
     const targetDate =
       requestedDate && isValidDateString(requestedDate) ? requestedDate : getTodayIST();
+    const targetSession = isValidSession(requestedSession)
+      ? requestedSession
+      : getDefaultActiveSessionIST();
 
-    socket.join(`queue:${targetDate}`);
+    socket.join(getRoomName(targetDate, targetSession));
 
-    // Send immediate live snapshot upon connection
-    try {
-      const snapshot = await getQueueSnapshot(targetDate);
-      socket.emit('queue:updated', snapshot);
-    } catch (err) {
-      console.error('Error sending initial queue snapshot:', err.message);
-    }
+    // Register event listeners synchronously before any async work so early emits are never missed
+    socket.on('queue:subscribe', async (payload) => {
+      const dateStr = typeof payload === 'string' ? payload : payload?.date;
+      const sessionStr = typeof payload === 'object' ? payload?.session : undefined;
 
-    socket.on('queue:subscribe', async (dateStr) => {
       const validDate = dateStr && isValidDateString(dateStr) ? dateStr : getTodayIST();
+      const validSession = isValidSession(sessionStr)
+        ? sessionStr
+        : getDefaultActiveSessionIST();
+
       for (const room of socket.rooms) {
         if (room.startsWith('queue:')) {
           socket.leave(room);
         }
       }
-      socket.join(`queue:${validDate}`);
+      socket.join(getRoomName(validDate, validSession));
 
       try {
-        const snapshot = await getQueueSnapshot(validDate);
+        const snapshot = await getQueueSnapshot(validDate, validSession);
         socket.emit('queue:updated', snapshot);
       } catch (err) {
         console.error('Error sending subscribed queue snapshot:', err.message);
       }
     });
 
-    // Verified patient-specific tracking subscription
     socket.on('patient:subscribe', async ({ bookingReference, mobile } = {}) => {
       try {
         if (!bookingReference || !mobile) return;
@@ -76,6 +81,7 @@ const initSocket = (io) => {
         const [positionData, notifData] = await Promise.all([
           getPatientQueuePosition({
             date: appointment.appointmentDate,
+            session: appointment.session || 'morning',
             tokenNumber: appointment.tokenNumber,
           }),
           getNotificationsForAppointment(appointment._id),
@@ -90,22 +96,33 @@ const initSocket = (io) => {
         console.error('Error in patient:subscribe:', err.message);
       }
     });
+
+    try {
+      const snapshot = await getQueueSnapshot(targetDate, targetSession);
+      socket.emit('queue:updated', snapshot);
+    } catch (err) {
+      console.error('Error sending initial queue snapshot:', err.message);
+    }
   });
 
   return io;
 };
 
 /**
- * Broadcasts updated queue snapshot to all clients watching `appointmentDate`
+ * Broadcasts updated queue snapshot to all clients watching `appointmentDate` & `session`
  * as well as an admin-level event.
  */
-const emitQueueUpdate = async (appointmentDate) => {
+const emitQueueUpdate = async (appointmentDate, session) => {
   if (!ioInstance) return;
   try {
     const targetDate = appointmentDate || getTodayIST();
-    const snapshot = await getQueueSnapshot(targetDate);
-    ioInstance.to(`queue:${targetDate}`).emit('queue:updated', snapshot);
-    ioInstance.emit('admin:queue-changed', { appointmentDate: targetDate });
+    const targetSession = isValidSession(session) ? session : getDefaultActiveSessionIST();
+    const snapshot = await getQueueSnapshot(targetDate, targetSession);
+    ioInstance.to(getRoomName(targetDate, targetSession)).emit('queue:updated', snapshot);
+    ioInstance.emit('admin:queue-changed', {
+      appointmentDate: targetDate,
+      session: targetSession,
+    });
   } catch (err) {
     console.error('Failed to emit queue update:', err.message);
   }

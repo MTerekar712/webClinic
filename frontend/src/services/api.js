@@ -39,6 +39,8 @@ export const settingsApi = {
 };
 
 export const appointmentApi = {
+  getAvailability: (date) =>
+    api.get('/appointments/availability', { params: { date } }).then((r) => r.data),
   book: (payload) => api.post('/appointments/book', payload).then((r) => r.data),
   check: (mobile, date) =>
     api.get('/appointments/check', { params: { mobile, date } }).then((r) => r.data),
@@ -52,8 +54,9 @@ export const appointmentApi = {
 };
 
 export const queueApi = {
-  getLive: () => api.get('/queue/live').then((r) => r.data),
-  getByDate: (date) => api.get(`/queue/${date}`).then((r) => r.data),
+  getLive: (session) => api.get('/queue/live', { params: { session } }).then((r) => r.data),
+  getByDate: (date, session) =>
+    api.get(`/queue/${date}`, { params: { session } }).then((r) => r.data),
   getMyPosition: (params) => api.get('/queue/my-position', { params }).then((r) => r.data),
 };
 

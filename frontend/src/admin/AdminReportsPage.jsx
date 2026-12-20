@@ -168,6 +168,8 @@ export default function AdminReportsPage() {
               <tr>
                 <th>Date</th>
                 <th>Total</th>
+                <th>Morning</th>
+                <th>Evening</th>
                 <th>Completed</th>
                 <th>Cancelled</th>
                 <th>Waiting</th>
@@ -177,13 +179,13 @@ export default function AdminReportsPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', padding: 24 }}>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: 24 }}>
                     Loading report...
                   </td>
                 </tr>
               ) : breakdown.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', padding: 24, color: 'var(--text-light)' }}>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: 24, color: 'var(--text-light)' }}>
                     No appointments found for this period.
                   </td>
                 </tr>
@@ -194,6 +196,8 @@ export default function AdminReportsPage() {
                       <strong>{row.date}</strong>
                     </td>
                     <td>{row.total}</td>
+                    <td>{row.morningTotal ?? 0}</td>
+                    <td>{row.eveningTotal ?? 0}</td>
                     <td style={{ color: 'var(--success)', fontWeight: 600 }}>{row.completed}</td>
                     <td style={{ color: 'var(--danger)', fontWeight: 600 }}>{row.cancelled}</td>
                     <td>{row.waiting}</td>

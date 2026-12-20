@@ -10,8 +10,10 @@ import {
   Phone,
   User,
   Bell,
+  Clock,
   ArrowLeft,
   AlertCircle,
+  Navigation,
 } from 'lucide-react';
 import { appointmentApi } from '../services/api';
 import { AppointmentStatusBadge } from '../components/StatusBadge';
@@ -56,9 +58,10 @@ export default function ConfirmationPage({ settings }) {
     const clinicInfo = appointment.clinic || settings || {};
     const content = [
       '==========================================',
-      `   ${clinicInfo.clinicName || 'CLINIC TOKEN CONFIRMATION'}`,
+      `   ${clinicInfo.clinicName || 'DR. SANJAY TAYADE CLINIC'}`,
       '==========================================',
       `Token Number     : ${appointment.formattedToken}`,
+      `Session          : ${appointment.sessionLabel} (${appointment.sessionTiming})`,
       `Patient Name     : ${appointment.patientName}`,
       `Mobile Number    : ${appointment.mobile}`,
       `Appointment Date : ${formatReadableDate(appointment.appointmentDate)}`,
@@ -66,9 +69,8 @@ export default function ConfirmationPage({ settings }) {
       `Booking Ref      : ${appointment.bookingReference || ''}`,
       `Booked At        : ${formatTimeIST(appointment.bookingTime)}`,
       '------------------------------------------',
-      `Doctor           : ${clinicInfo.doctorName || ''}`,
+      `Doctor           : ${clinicInfo.doctorName || 'Dr. Sanjay Tayade'}`,
       `Clinic Address   : ${clinicInfo.address || ''}`,
-      `Opening Time     : ${clinicInfo.openingTime || '09:00'}`,
       `Contact          : ${clinicInfo.contactNumber || ''}`,
       '==========================================',
       'Please arrive at the clinic on time.',
@@ -113,7 +115,16 @@ export default function ConfirmationPage({ settings }) {
   return (
     <div className="container section" style={{ maxWidth: 720 }}>
       <div className="no-print" style={{ marginBottom: 18 }}>
-        <Link to="/" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--primary)', fontWeight: 600 }}>
+        <Link
+          to="/"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            color: 'var(--primary)',
+            fontWeight: 600,
+          }}
+        >
           <ArrowLeft size={16} />
           Back to Clinic Home
         </Link>
@@ -138,7 +149,8 @@ export default function ConfirmationPage({ settings }) {
           </div>
           <h1 style={{ fontSize: '1.6rem', marginBottom: 6 }}>Appointment Token Confirmed</h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.94rem' }}>
-            {clinicInfo.clinicName} &bull; {clinicInfo.doctorName}
+            {clinicInfo.clinicName || 'Dr. Sanjay Tayade Clinic'} &bull;{' '}
+            {clinicInfo.doctorName || 'Dr. Sanjay Tayade'}
           </p>
 
           <div
@@ -149,21 +161,31 @@ export default function ConfirmationPage({ settings }) {
               borderRadius: 'var(--radius-md)',
               border: '1px dashed var(--primary)',
               display: 'inline-block',
-              minWidth: 220,
+              minWidth: 240,
             }}
           >
-            <div style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-light)' }}>
+            <div
+              style={{
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                color: 'var(--text-light)',
+              }}
+            >
               Your Token Number
             </div>
             <div className="token-number-hero">{appointment.formattedToken}</div>
+            <div style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--primary)', marginTop: 4 }}>
+              {appointment.sessionLabel} ({appointment.sessionTiming})
+            </div>
             {appointment.bookingReference && (
-              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 6 }}>
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 4 }}>
                 Booking Ref: <strong>{appointment.bookingReference}</strong>
               </div>
             )}
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'center', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 10, marginTop: 16 }}>
             <AppointmentStatusBadge status={appointment.status} />
           </div>
         </div>
@@ -194,36 +216,70 @@ export default function ConfirmationPage({ settings }) {
           </div>
 
           <div className="info-row">
-            <Bell size={18} />
+            <Clock size={18} />
             <div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-light)' }}>Live Turn Alerts</div>
-              <strong>In-Website Real-Time Notifications</strong>
               <div style={{ fontSize: '0.78rem', color: 'var(--text-light)' }}>
-                Keep the tracking page open to receive instant turn alerts.
+                Consultation Session (IST)
               </div>
+              <strong>
+                {appointment.sessionLabel} ({appointment.sessionTiming})
+              </strong>
             </div>
           </div>
         </div>
 
         <div
           style={{
-            marginTop: 22,
+            marginTop: 18,
+            padding: 14,
+            background: '#eff6ff',
+            borderRadius: 'var(--radius-sm)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            fontSize: '0.88rem',
+          }}
+        >
+          <Bell size={18} color="var(--primary)" style={{ flexShrink: 0 }} />
+          <span>
+            Open your live tracking page to receive automatic in-website alerts when 20, 15, 10, and
+            5 patients remain ahead of you, and when your turn is called.
+          </span>
+        </div>
+
+        <div
+          style={{
+            marginTop: 16,
             padding: 16,
             background: 'var(--bg)',
             borderRadius: 'var(--radius-sm)',
             display: 'flex',
             alignItems: 'flex-start',
-            gap: 10,
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
           }}
         >
-          <MapPin size={19} color="var(--primary)" style={{ flexShrink: 0, marginTop: 2 }} />
-          <div style={{ fontSize: '0.9rem' }}>
-            <strong>Clinic Location:</strong> {clinicInfo.address}
-            <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
-              Opening Time: {clinicInfo.openingTime || '09:00'} IST &bull; Contact:{' '}
-              {clinicInfo.contactNumber}
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flex: 1 }}>
+            <MapPin size={19} color="var(--primary)" style={{ flexShrink: 0, marginTop: 2 }} />
+            <div style={{ fontSize: '0.9rem' }}>
+              <strong>Clinic Location:</strong> {clinicInfo.address}
+              <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                Contact: {clinicInfo.contactNumber}
+              </div>
             </div>
           </div>
+          {clinicInfo.googleMapsUrl && (
+            <a
+              href={clinicInfo.googleMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-outline btn-sm no-print"
+            >
+              <Navigation size={15} />
+              Get Directions
+            </a>
+          )}
         </div>
 
         <div
@@ -240,13 +296,13 @@ export default function ConfirmationPage({ settings }) {
             to={
               appointment.bookingReference
                 ? `/track/${appointment.bookingReference}`
-                : `/queue?token=${appointment.tokenNumber}&date=${appointment.appointmentDate}`
+                : `/queue?token=${appointment.tokenNumber}&date=${appointment.appointmentDate}&session=${appointment.session}`
             }
             state={{ appointment }}
             className="btn btn-primary"
           >
             <Activity size={17} />
-            Track My Token & Live Alerts
+            Track My Token &amp; Live Alerts
           </Link>
           <button type="button" className="btn btn-outline" onClick={handlePrint}>
             <Printer size={17} />

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Save, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Save, AlertCircle, CheckCircle2, Info } from 'lucide-react';
 import { settingsApi } from '../services/api';
 
 const ALL_WEEKDAYS = [
@@ -34,6 +34,18 @@ export default function AdminSettingsPage({ onSettingsSaved }) {
     });
   };
 
+  const avgDuration = Math.max(1, Number(form?.averageConsultationTime) || 10);
+  const autoMorningCap = Math.floor(210 / avgDuration);
+  const autoEveningCap = Math.floor(240 / avgDuration);
+
+  const handleAutoFillCapacities = () => {
+    setForm((prev) => ({
+      ...prev,
+      morningTokenLimit: autoMorningCap,
+      eveningTokenLimit: autoEveningCap,
+    }));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setFeedback({ type: '', text: '' });
@@ -51,17 +63,17 @@ export default function AdminSettingsPage({ onSettingsSaved }) {
         qualification: form.qualification,
         address: form.address,
         contactNumber: form.contactNumber,
-        openingTime: form.openingTime,
-        closingTime: form.closingTime,
+        googleMapsUrl: form.googleMapsUrl,
         workingDays: form.workingDays,
-        dailyTokenLimit: Number(form.dailyTokenLimit),
         averageConsultationTime: Number(form.averageConsultationTime),
+        morningTokenLimit: Number(form.morningTokenLimit),
+        eveningTokenLimit: Number(form.eveningTokenLimit),
         bookingEnabled: Boolean(form.bookingEnabled),
         futureBookingEnabled: Boolean(form.futureBookingEnabled),
       });
       setForm(res.data);
       if (onSettingsSaved) onSettingsSaved(res.data);
-      setFeedback({ type: 'success', text: 'Clinic settings saved successfully.' });
+      setFeedback({ type: 'success', text: 'Clinic settings and custom token limits saved.' });
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -78,10 +90,10 @@ export default function AdminSettingsPage({ onSettingsSaved }) {
 
   return (
     <div style={{ maxWidth: 880 }}>
-      <h1 style={{ fontSize: '1.65rem', marginBottom: 6 }}>Daily Clinic Settings</h1>
+      <h1 style={{ fontSize: '1.65rem', marginBottom: 6 }}>Clinic &amp; Session Capacity Settings</h1>
       <p style={{ color: 'var(--text-muted)', marginBottom: 22 }}>
-        Configure doctor profile, clinic timings, working days, daily token limits, and booking
-        toggles.
+        Configure doctor profile, working days, and average consultation duration. Morning and
+        Evening capacities are calculated automatically.
       </p>
 
       {feedback.text && (
@@ -160,42 +172,7 @@ export default function AdminSettingsPage({ onSettingsSaved }) {
           </div>
 
           <div className="form-group">
-            <label className="form-label">Opening Time</label>
-            <input
-              type="time"
-              className="form-input"
-              value={form.openingTime}
-              onChange={(e) => setForm({ ...form, openingTime: e.target.value })}
-              required
-            />
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Closing Time</label>
-            <input
-              type="time"
-              className="form-input"
-              value={form.closingTime}
-              onChange={(e) => setForm({ ...form, closingTime: e.target.value })}
-              required
-            />
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Daily Token Limit</label>
-            <input
-              type="number"
-              min={1}
-              max={500}
-              className="form-input"
-              value={form.dailyTokenLimit}
-              onChange={(e) => setForm({ ...form, dailyTokenLimit: e.target.value })}
-              required
-            />
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Average Consultation Time (minutes)</label>
+            <label className="form-label">Average Consultation Duration (minutes)</label>
             <input
               type="number"
               min={1}
@@ -205,10 +182,84 @@ export default function AdminSettingsPage({ onSettingsSaved }) {
               onChange={(e) => setForm({ ...form, averageConsultationTime: e.target.value })}
               required
             />
+            <span className="form-hint">
+              Changing this recalculates future capacity without invalidating existing bookings.
+            </span>
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">Google Maps Link</label>
+            <input
+              type="url"
+              className="form-input"
+              value={form.googleMapsUrl || ''}
+              onChange={(e) => setForm({ ...form, googleMapsUrl: e.target.value })}
+            />
           </div>
         </div>
 
-        <div className="form-group" style={{ marginTop: 8 }}>
+        {/* Customizable Morning & Evening Token Limits */}
+        <div
+          style={{
+            marginTop: 8,
+            padding: 16,
+            background: '#eff6ff',
+            border: '1px solid #bfdbfe',
+            borderRadius: 'var(--radius-sm)',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+              marginBottom: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, color: 'var(--secondary)' }}>
+              <Info size={18} />
+              <span>Customizable Session Token Limits (Asia/Kolkata)</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={handleAutoFillCapacities}
+            >
+              Auto-fill from Duration ({autoMorningCap} / {autoEveningCap})
+            </button>
+          </div>
+
+          <div className="grid-2" style={{ gap: 16 }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Morning Available Tokens (11:00 AM – 2:30 PM)</label>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                className="form-input"
+                value={form.morningTokenLimit ?? autoMorningCap}
+                onChange={(e) => setForm({ ...form, morningTokenLimit: e.target.value })}
+                required
+              />
+            </div>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Evening Available Tokens (6:30 PM – 10:30 PM)</label>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                className="form-input"
+                value={form.eveningTokenLimit ?? autoEveningCap}
+                onChange={(e) => setForm({ ...form, eveningTokenLimit: e.target.value })}
+                required
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="form-group" style={{ marginTop: 14 }}>
           <label className="form-label">Working Days</label>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
             {ALL_WEEKDAYS.map((day) => {

@@ -1,10 +1,13 @@
 const Appointment = require('../models/Appointment');
 const { getClinicSettings } = require('./settingsService');
+const { getSessionAvailability } = require('./tokenService');
 const { getTodayIST, formatTokenNumber } = require('../utils/dateUtils');
+const {
+  SESSIONS,
+  isValidSession,
+  getDefaultActiveSessionIST,
+} = require('../utils/sessionUtils');
 
-/**
- * Extracts only the first name for anonymized public queue display.
- */
 const getFirstNameOnly = (fullName) => {
   if (!fullName || typeof fullName !== 'string') return 'Patient';
   const first = fullName.trim().split(/\s+/)[0];
@@ -12,17 +15,23 @@ const getFirstNameOnly = (fullName) => {
 };
 
 /**
- * Computes the anonymized public live queue snapshot for a given date.
+ * Computes the anonymized public live queue snapshot for a given date & session.
  * Never exposes mobile numbers or full patient details.
  */
-const getQueueSnapshot = async (dateStr) => {
+const getQueueSnapshot = async (dateStr, session) => {
   const targetDate = dateStr || getTodayIST();
-  const [settings, appointments] = await Promise.all([
-    getClinicSettings(),
-    Appointment.find({ appointmentDate: targetDate })
+  const targetSession = isValidSession(session) ? session : getDefaultActiveSessionIST();
+  const sessionCfg = SESSIONS[targetSession];
+
+  const settings = await getClinicSettings();
+  const avgConsultTime = settings.averageConsultationTime || 10;
+
+  const [appointments, availability] = await Promise.all([
+    Appointment.find({ appointmentDate: targetDate, session: targetSession })
       .sort({ tokenNumber: 1 })
-      .select('tokenNumber patientName status bookingTime')
+      .select('tokenNumber session patientName status bookingTime')
       .lean(),
+    getSessionAvailability(targetDate, targetSession, settings),
   ]);
 
   const inProgress = appointments.find((a) => a.status === 'In Progress') || null;
@@ -31,17 +40,21 @@ const getQueueSnapshot = async (dateStr) => {
   const cancelledList = appointments.filter((a) => a.status === 'Cancelled');
 
   const nextWaiting = waitingList.length > 0 ? waitingList[0] : null;
-  const avgConsultTime = settings.averageConsultationTime || 10;
 
   return {
     date: targetDate,
+    session: targetSession,
+    sessionLabel: sessionCfg.label,
+    sessionTiming: sessionCfg.displayTiming,
+    capacity: availability.capacity,
+    availableTokens: availability.availableTokens,
     clinicName: settings.clinicName,
     doctorName: settings.doctorName,
     averageConsultationTime: avgConsultTime,
     currentlyConsulting: inProgress
       ? {
           tokenNumber: inProgress.tokenNumber,
-          formattedToken: formatTokenNumber(inProgress.tokenNumber),
+          formattedToken: formatTokenNumber(inProgress.tokenNumber, targetSession),
           patientFirstName: getFirstNameOnly(inProgress.patientName),
           status: inProgress.status,
         }
@@ -49,7 +62,7 @@ const getQueueSnapshot = async (dateStr) => {
     nextToken: nextWaiting
       ? {
           tokenNumber: nextWaiting.tokenNumber,
-          formattedToken: formatTokenNumber(nextWaiting.tokenNumber),
+          formattedToken: formatTokenNumber(nextWaiting.tokenNumber, targetSession),
         }
       : null,
     waitingCount: waitingList.length,
@@ -58,39 +71,50 @@ const getQueueSnapshot = async (dateStr) => {
     totalActiveCount: waitingList.length + (inProgress ? 1 : 0) + completedList.length,
     waitingTokens: waitingList.map((item, idx) => ({
       tokenNumber: item.tokenNumber,
-      formattedToken: formatTokenNumber(item.tokenNumber),
+      formattedToken: formatTokenNumber(item.tokenNumber, targetSession),
       position: idx + 1,
       estimatedWaitMinutes: (idx + (inProgress ? 1 : 0)) * avgConsultTime,
     })),
     completedTokens: completedList.map((item) => ({
       tokenNumber: item.tokenNumber,
-      formattedToken: formatTokenNumber(item.tokenNumber),
+      formattedToken: formatTokenNumber(item.tokenNumber, targetSession),
     })),
     updatedAt: new Date().toISOString(),
   };
 };
 
 /**
- * Computes a specific patient's position and estimated wait time for a given date.
- * Looks up by mobile or tokenNumber without exposing other patients' info.
+ * Computes a specific patient's position and estimated wait time within their date & session.
  */
-const getPatientQueuePosition = async ({ date, mobile, tokenNumber }) => {
+const getPatientQueuePosition = async ({ date, session, mobile, tokenNumber }) => {
   const targetDate = date || getTodayIST();
   const settings = await getClinicSettings();
   const avgConsultTime = settings.averageConsultationTime || 10;
 
   const query = { appointmentDate: targetDate };
+  if (isValidSession(session)) {
+    query.session = session;
+  }
+
   if (mobile) {
     query.mobile = mobile;
   } else if (tokenNumber !== undefined && tokenNumber !== null && tokenNumber !== '') {
-    query.tokenNumber = Number(tokenNumber);
+    const raw = String(tokenNumber).trim().toUpperCase();
+    if (raw.startsWith('M') && !query.session) {
+      query.session = 'morning';
+      query.tokenNumber = Number(raw.slice(1));
+    } else if (raw.startsWith('E') && !query.session) {
+      query.session = 'evening';
+      query.tokenNumber = Number(raw.slice(1));
+    } else {
+      query.tokenNumber = Number(raw.replace(/^[ME]/, ''));
+    }
   } else {
     const err = new Error('Please provide mobile number or token number');
     err.statusCode = 400;
     throw err;
   }
 
-  // Prefer active appointment if multiple exist for same mobile (e.g. one cancelled, one waiting)
   const matchingAppointments = await Appointment.find(query)
     .sort({ createdAt: -1 })
     .lean();
@@ -103,19 +127,27 @@ const getPatientQueuePosition = async ({ date, mobile, tokenNumber }) => {
     matchingAppointments.find((a) => a.status === 'In Progress' || a.status === 'Waiting') ||
     matchingAppointments[0];
 
+  const aptSession = appointment.session || 'morning';
+
   const [inProgress, waitingAheadCount, waitingTotalCount] = await Promise.all([
-    Appointment.findOne({ appointmentDate: targetDate, status: 'In Progress' })
+    Appointment.findOne({
+      appointmentDate: targetDate,
+      session: aptSession,
+      status: 'In Progress',
+    })
       .select('tokenNumber')
       .lean(),
     appointment.status === 'Waiting'
       ? Appointment.countDocuments({
           appointmentDate: targetDate,
+          session: aptSession,
           status: 'Waiting',
           tokenNumber: { $lt: appointment.tokenNumber },
         })
       : Promise.resolve(0),
     Appointment.countDocuments({
       appointmentDate: targetDate,
+      session: aptSession,
       status: 'Waiting',
     }),
   ]);
@@ -133,12 +165,17 @@ const getPatientQueuePosition = async ({ date, mobile, tokenNumber }) => {
 
   return {
     appointmentDate: appointment.appointmentDate,
+    session: aptSession,
+    sessionLabel: SESSIONS[aptSession]?.label || aptSession,
+    sessionTiming: SESSIONS[aptSession]?.displayTiming || '',
     tokenNumber: appointment.tokenNumber,
-    formattedToken: formatTokenNumber(appointment.tokenNumber),
+    formattedToken: formatTokenNumber(appointment.tokenNumber, aptSession),
     status: appointment.status,
     position,
     estimatedWaitMinutes,
-    currentlyConsultingToken: inProgress ? formatTokenNumber(inProgress.tokenNumber) : null,
+    currentlyConsultingToken: inProgress
+      ? formatTokenNumber(inProgress.tokenNumber, aptSession)
+      : null,
     waitingTotalCount,
   };
 };

@@ -3,6 +3,7 @@ const { validationResult } = require('express-validator');
 const Admin = require('../models/Admin');
 const Appointment = require('../models/Appointment');
 const { getClinicSettings } = require('../services/settingsService');
+const { getSessionAvailability } = require('../services/tokenService');
 const { evaluateAndNotifyQueuePatients } = require('../services/notificationService');
 const { emitQueueUpdate } = require('../sockets/queueSocket');
 const {
@@ -11,6 +12,7 @@ const {
   isValidDateString,
   formatTokenNumber,
 } = require('../utils/dateUtils');
+const { isValidSession } = require('../utils/sessionUtils');
 
 const signToken = (adminId) => {
   return jwt.sign({ id: adminId }, process.env.JWT_SECRET, {
@@ -66,12 +68,50 @@ exports.getProfile = async (req, res) => {
   });
 };
 
+const buildSessionSummary = (appointments, availability) => {
+  const waiting = appointments.filter((a) => a.status === 'Waiting');
+  const inProgress = appointments.find((a) => a.status === 'In Progress') || null;
+  const completed = appointments.filter((a) => a.status === 'Completed');
+  const cancelled = appointments.filter((a) => a.status === 'Cancelled');
+
+  return {
+    session: availability.session,
+    label: availability.label,
+    displayTiming: availability.displayTiming,
+    capacity: availability.capacity,
+    availableTokens: availability.availableTokens,
+    totalBookings: appointments.length,
+    waiting: waiting.length,
+    inProgress: inProgress ? 1 : 0,
+    completed: completed.length,
+    cancelled: cancelled.length,
+    currentlyConsulting: inProgress
+      ? {
+          ...inProgress,
+          formattedToken: formatTokenNumber(inProgress.tokenNumber, availability.session),
+        }
+      : null,
+    nextWaiting:
+      waiting.length > 0
+        ? {
+            ...waiting[0],
+            formattedToken: formatTokenNumber(waiting[0].tokenNumber, availability.session),
+          }
+        : null,
+  };
+};
+
 exports.getDashboard = async (req, res, next) => {
   try {
+    const targetDate =
+      req.query.date && isValidDateString(req.query.date) ? req.query.date : getTodayIST();
     const today = getTodayIST();
 
-    const [todayAppointments, upcomingFutureCount, settings] = await Promise.all([
-      Appointment.find({ appointmentDate: today }).sort({ tokenNumber: 1 }).lean(),
+    const [dateAppointments, upcomingFutureCount, settings] = await Promise.all([
+      Appointment.find({ appointmentDate: targetDate })
+        .select('-whatsappStatus -whatsappMessageId -whatsappError')
+        .sort({ tokenNumber: 1 })
+        .lean(),
       Appointment.countDocuments({
         appointmentDate: { $gt: today },
         status: { $in: ['Waiting', 'In Progress'] },
@@ -79,37 +119,39 @@ exports.getDashboard = async (req, res, next) => {
       getClinicSettings(),
     ]);
 
-    const waiting = todayAppointments.filter((a) => a.status === 'Waiting');
-    const inProgress = todayAppointments.find((a) => a.status === 'In Progress') || null;
-    const completed = todayAppointments.filter((a) => a.status === 'Completed');
-    const cancelled = todayAppointments.filter((a) => a.status === 'Cancelled');
+    const avg = settings.averageConsultationTime || 10;
+    const [morningAvail, eveningAvail] = await Promise.all([
+      getSessionAvailability(targetDate, 'morning', settings),
+      getSessionAvailability(targetDate, 'evening', settings),
+    ]);
+
+    const morningApts = dateAppointments.filter((a) => (a.session || 'morning') === 'morning');
+    const eveningApts = dateAppointments.filter((a) => a.session === 'evening');
+
+    const morningSummary = buildSessionSummary(morningApts, morningAvail);
+    const eveningSummary = buildSessionSummary(eveningApts, eveningAvail);
 
     return res.json({
       success: true,
       data: {
+        date: targetDate,
         today,
+        averageConsultationTime: avg,
+        upcomingFuture: upcomingFutureCount,
+        morning: morningSummary,
+        evening: eveningSummary,
+        // Backward-compatible aggregate stats
         stats: {
-          todayTotal: todayAppointments.length,
-          waiting: waiting.length,
-          inProgress: inProgress ? 1 : 0,
-          completed: completed.length,
-          cancelled: cancelled.length,
+          todayTotal: dateAppointments.length,
+          waiting: morningSummary.waiting + eveningSummary.waiting,
+          inProgress: morningSummary.inProgress + eveningSummary.inProgress,
+          completed: morningSummary.completed + eveningSummary.completed,
+          cancelled: morningSummary.cancelled + eveningSummary.cancelled,
           upcomingFuture: upcomingFutureCount,
         },
-        currentlyConsulting: inProgress
-          ? {
-              ...inProgress,
-              formattedToken: formatTokenNumber(inProgress.tokenNumber),
-            }
-          : null,
-        nextWaiting:
-          waiting.length > 0
-            ? {
-                ...waiting[0],
-                formattedToken: formatTokenNumber(waiting[0].tokenNumber),
-              }
-            : null,
-        dailyTokenLimit: settings.dailyTokenLimit,
+        currentlyConsulting: morningSummary.currentlyConsulting || eveningSummary.currentlyConsulting,
+        nextWaiting: morningSummary.nextWaiting || eveningSummary.nextWaiting,
+        dailyTokenLimit: morningSummary.capacity + eveningSummary.capacity,
       },
     });
   } catch (err) {
@@ -119,7 +161,7 @@ exports.getDashboard = async (req, res, next) => {
 
 exports.getAppointments = async (req, res, next) => {
   try {
-    const { date, status, search, page = 1, limit = 100 } = req.query;
+    const { date, session, status, search, page = 1, limit = 100 } = req.query;
 
     const filter = {};
     if (date && date !== 'all') {
@@ -132,16 +174,28 @@ exports.getAppointments = async (req, res, next) => {
       filter.appointmentDate = date;
     }
 
+    if (session && session !== 'all') {
+      if (!isValidSession(session)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid session filter. Use morning or evening.',
+        });
+      }
+      filter.session = session;
+    }
+
     if (status && status !== 'all') {
       filter.status = status;
     }
 
     if (search && search.trim()) {
-      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const cleaned = search.trim();
+      const escaped = cleaned.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const regex = new RegExp(escaped, 'i');
-      const numericSearch = Number(search.trim());
-      const orConditions = [{ patientName: regex }, { mobile: regex }];
-      if (!Number.isNaN(numericSearch) && Number.isInteger(numericSearch)) {
+      const numericPart = cleaned.replace(/^[MEme]/, '');
+      const numericSearch = Number(numericPart);
+      const orConditions = [{ patientName: regex }, { mobile: regex }, { bookingReference: regex }];
+      if (numericPart && !Number.isNaN(numericSearch) && Number.isInteger(numericSearch)) {
         orConditions.push({ tokenNumber: numericSearch });
       }
       filter.$or = orConditions;
@@ -154,7 +208,7 @@ exports.getAppointments = async (req, res, next) => {
     const [appointments, total] = await Promise.all([
       Appointment.find(filter)
         .select('-whatsappStatus -whatsappMessageId -whatsappError')
-        .sort({ appointmentDate: -1, tokenNumber: 1 })
+        .sort({ appointmentDate: -1, session: 1, tokenNumber: 1 })
         .skip(skip)
         .limit(limitNum)
         .lean(),
@@ -163,10 +217,14 @@ exports.getAppointments = async (req, res, next) => {
 
     return res.json({
       success: true,
-      data: appointments.map((apt) => ({
-        ...apt,
-        formattedToken: formatTokenNumber(apt.tokenNumber),
-      })),
+      data: appointments.map((apt) => {
+        const s = apt.session || 'morning';
+        return {
+          ...apt,
+          session: s,
+          formattedToken: formatTokenNumber(apt.tokenNumber, s),
+        };
+      }),
       pagination: {
         total,
         page: pageNum,
@@ -199,10 +257,13 @@ exports.updateAppointmentStatus = async (req, res, next) => {
       });
     }
 
-    // Enforce single "In Progress" appointment at a time for the single doctor
+    const aptSession = appointment.session || 'morning';
+
+    // Enforce single "In Progress" appointment per date & session
     if (status === 'In Progress') {
       const existingInProgress = await Appointment.findOne({
         appointmentDate: appointment.appointmentDate,
+        session: aptSession,
         status: 'In Progress',
         _id: { $ne: appointment._id },
       });
@@ -215,8 +276,9 @@ exports.updateAppointmentStatus = async (req, res, next) => {
           return res.status(409).json({
             success: false,
             message: `Token ${formatTokenNumber(
-              existingInProgress.tokenNumber
-            )} is currently In Progress. Complete or cancel it first.`,
+              existingInProgress.tokenNumber,
+              aptSession
+            )} is currently In Progress in this session. Complete or cancel it first.`,
           });
         }
       }
@@ -225,15 +287,16 @@ exports.updateAppointmentStatus = async (req, res, next) => {
     appointment.status = status;
     await appointment.save();
 
-    await evaluateAndNotifyQueuePatients(appointment.appointmentDate, appointment._id);
-    await emitQueueUpdate(appointment.appointmentDate);
+    await evaluateAndNotifyQueuePatients(appointment.appointmentDate, aptSession, appointment._id);
+    await emitQueueUpdate(appointment.appointmentDate, aptSession);
 
     return res.json({
       success: true,
-      message: `Token ${formatTokenNumber(appointment.tokenNumber)} marked as ${status}.`,
+      message: `Token ${formatTokenNumber(appointment.tokenNumber, aptSession)} marked as ${status}.`,
       data: {
         ...appointment.toObject(),
-        formattedToken: formatTokenNumber(appointment.tokenNumber),
+        session: aptSession,
+        formattedToken: formatTokenNumber(appointment.tokenNumber, aptSession),
       },
     });
   } catch (err) {
@@ -272,7 +335,7 @@ exports.getReports = async (req, res, next) => {
     const appointments = await Appointment.find({
       appointmentDate: { $gte: fromDate, $lte: toDate },
     })
-      .sort({ appointmentDate: 1, tokenNumber: 1 })
+      .sort({ appointmentDate: 1, session: 1, tokenNumber: 1 })
       .lean();
 
     const uniqueMobiles = new Set();
@@ -284,13 +347,19 @@ exports.getReports = async (req, res, next) => {
       cancelled: 0,
       waiting: 0,
       inProgress: 0,
+      morningTotal: 0,
+      eveningTotal: 0,
       uniquePatients: 0,
     };
 
     const dailyMap = new Map();
 
     for (const apt of appointments) {
+      const s = apt.session || 'morning';
       uniqueMobiles.add(apt.mobile);
+      if (s === 'evening') summary.eveningTotal += 1;
+      else summary.morningTotal += 1;
+
       if (apt.status === 'Completed') summary.completed += 1;
       else if (apt.status === 'Cancelled') summary.cancelled += 1;
       else if (apt.status === 'Waiting') summary.waiting += 1;
@@ -300,6 +369,8 @@ exports.getReports = async (req, res, next) => {
         dailyMap.set(apt.appointmentDate, {
           date: apt.appointmentDate,
           total: 0,
+          morningTotal: 0,
+          eveningTotal: 0,
           completed: 0,
           cancelled: 0,
           waiting: 0,
@@ -309,6 +380,9 @@ exports.getReports = async (req, res, next) => {
 
       const dayRow = dailyMap.get(apt.appointmentDate);
       dayRow.total += 1;
+      if (s === 'evening') dayRow.eveningTotal += 1;
+      else dayRow.morningTotal += 1;
+
       if (apt.status === 'Completed') dayRow.completed += 1;
       else if (apt.status === 'Cancelled') dayRow.cancelled += 1;
       else if (apt.status === 'Waiting') dayRow.waiting += 1;
@@ -321,6 +395,7 @@ exports.getReports = async (req, res, next) => {
     if (format === 'csv') {
       const headers = [
         'Appointment Date',
+        'Session',
         'Token Number',
         'Patient Name',
         'Mobile',
@@ -328,18 +403,20 @@ exports.getReports = async (req, res, next) => {
         'Booking Time',
       ];
       const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
-      const rows = appointments.map((apt) =>
-        [
+      const rows = appointments.map((apt) => {
+        const s = apt.session || 'morning';
+        return [
           apt.appointmentDate,
-          formatTokenNumber(apt.tokenNumber),
+          s,
+          formatTokenNumber(apt.tokenNumber, s),
           apt.patientName,
           apt.mobile,
           apt.status,
           new Date(apt.bookingTime).toISOString(),
         ]
           .map(escapeCsv)
-          .join(',')
-      );
+          .join(',');
+      });
 
       const csvContent = [headers.join(','), ...rows].join('\n');
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');

@@ -13,6 +13,9 @@ import {
   ArrowRight,
   CheckCircle2,
   AlertCircle,
+  Navigation,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import BookingForm from '../components/BookingForm';
 import { AppointmentStatusBadge } from '../components/StatusBadge';
@@ -20,11 +23,17 @@ import { useLiveQueue } from '../hooks/useLiveQueue';
 import { appointmentApi } from '../services/api';
 import { getTodayIST, formatReadableDate } from '../utils/dateUtils';
 
+const VERIFIED_MAPS_LINK =
+  'https://www.google.com/maps/search/?api=1&query=Dr.+Sanjay+Tayade+Clinic,+Shop+No.+01,+Chitrakut+Co-Operative+Housing+Society,+Near+Shiv+Sena+Shaka+166,+GTB+Nagar,+Mumbai,+Maharashtra';
+
+const VERIFIED_MAPS_EMBED =
+  'https://maps.google.com/maps?q=Dr.+Sanjay+Tayade+Clinic,+Shop+No.+01,+Chitrakut+Co-Operative+Housing+Society,+Near+Shiv+Sena+Shaka+166,+GTB+Nagar,+Mumbai,+Maharashtra&t=&z=16&ie=UTF8&iwloc=&output=embed';
+
 export default function HomePage({ settings }) {
   const todayIST = getTodayIST();
-  const { queue, connectionMode } = useLiveQueue(todayIST);
+  const [liveSession, setLiveSession] = useState('morning');
+  const { queue, connectionMode } = useLiveQueue(todayIST, liveSession);
 
-  // Check token state
   const [checkMobile, setCheckMobile] = useState('');
   const [checkDate, setCheckDate] = useState(todayIST);
   const [checking, setChecking] = useState(false);
@@ -52,24 +61,35 @@ export default function HomePage({ settings }) {
     }
   };
 
+  const mapsUrl = settings?.googleMapsUrl || VERIFIED_MAPS_LINK;
+  const clinicAddress =
+    settings?.address ||
+    'Shop No. 01, Chitrakut Co-Operative Housing Society, Near Shiv Sena Shaka - 166, GTB Nagar, Mumbai, Maharashtra';
+  const morningCap = settings?.morningCapacity ?? Math.floor(210 / (settings?.averageConsultationTime || 10));
+  const eveningCap = settings?.eveningCapacity ?? Math.floor(240 / (settings?.averageConsultationTime || 10));
+
   return (
     <div>
-      {/* 2. Hero Section with Doctor Details */}
+      {/* 2. Hero Section with Dr. Sanjay Tayade Details */}
       <section className="hero">
         <div className="container hero-grid">
           <div>
             <div className="hero-pill">
               <span className="pulse-dot" />
-              <span>Live Token Booking Open &bull; {settings?.clinicName || 'Clinic'}</span>
+              <span>Live Token Booking Open &bull; GTB Nagar, Mumbai</span>
             </div>
-            <h1>Skip the Waiting Room. Book Your Clinic Token Online.</h1>
+            <h1>{settings?.doctorName || 'Dr. Sanjay Tayade'} — Online Clinic Token Booking</h1>
             <p>
-              Consult directly with <strong>{settings?.doctorName || 'our doctor'}</strong> with
-              instant digital token generation, live turn notifications, and real-time queue
-              tracking from home.
+              Book your Morning or Evening consultation token online with{' '}
+              <strong>{settings?.doctorName || 'Dr. Sanjay Tayade'}</strong>, track your live
+              queue position, and receive real-time turn notifications.
             </p>
             <div className="hero-cta-group">
-              <a href="#book-token" className="btn btn-lg" style={{ background: '#ffffff', color: 'var(--secondary)' }}>
+              <a
+                href="#book-token"
+                className="btn btn-lg"
+                style={{ background: '#ffffff', color: 'var(--secondary)' }}
+              >
                 <CalendarCheck size={19} />
                 Book Token Now
               </a>
@@ -85,6 +105,20 @@ export default function HomePage({ settings }) {
                 <Activity size={19} />
                 View Live Queue
               </Link>
+              <a
+                href={mapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-lg"
+                style={{
+                  background: 'rgba(255,255,255,0.14)',
+                  color: '#ffffff',
+                  borderColor: 'rgba(255,255,255,0.35)',
+                }}
+              >
+                <Navigation size={19} />
+                Get Directions
+              </a>
             </div>
           </div>
 
@@ -93,36 +127,42 @@ export default function HomePage({ settings }) {
               <Stethoscope size={32} />
             </div>
             <h2 style={{ fontSize: '1.35rem', marginBottom: 4 }}>
-              {settings?.doctorName || 'Dr. Rajesh Sharma'}
+              {settings?.doctorName || 'Dr. Sanjay Tayade'}
             </h2>
             <p style={{ color: 'var(--primary)', fontWeight: 600, fontSize: '0.94rem' }}>
-              {settings?.specialization || 'General Physician'}
+              {settings?.specialization || 'General Physician & Family Medicine'}
             </p>
             <div className="info-list">
               <div className="info-row">
                 <Award size={18} />
-                <span>{settings?.qualification || 'MBBS, MD'}</span>
+                <span>{settings?.qualification || 'MBBS'}</span>
               </div>
               <div className="info-row">
-                <Clock size={18} />
+                <Sun size={18} />
                 <span>
-                  Timings: {settings?.openingTime || '09:00'} – {settings?.closingTime || '20:00'} IST
+                  <strong>Morning:</strong> 11:00 AM – 2:30 PM (IST)
+                </span>
+              </div>
+              <div className="info-row">
+                <Moon size={18} />
+                <span>
+                  <strong>Evening:</strong> 6:30 PM – 10:30 PM (IST)
                 </span>
               </div>
               <div className="info-row">
                 <MapPin size={18} />
-                <span>{settings?.address || 'Loading clinic address...'}</span>
+                <span>{clinicAddress}</span>
               </div>
               <div className="info-row">
                 <Phone size={18} />
-                <span>{settings?.contactNumber || '---'}</span>
+                <span>{settings?.contactNumber || '+91 98920 52395'}</span>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 3 & 4. Doctor Information & Clinic Timings / Address */}
+      {/* 3 & 4. Doctor Profile & Consultation Timings */}
       <section className="section">
         <div className="container grid-2">
           <div className="card">
@@ -142,22 +182,22 @@ export default function HomePage({ settings }) {
                 <Stethoscope size={20} />
               </div>
               <div>
-                <h3 style={{ fontSize: '1.15rem' }}>Doctor Information</h3>
+                <h3 style={{ fontSize: '1.15rem' }}>Doctor Profile</h3>
                 <span style={{ fontSize: '0.82rem', color: 'var(--text-light)' }}>
                   Single-Doctor Dedicated Consultation
                 </span>
               </div>
             </div>
             <p style={{ color: 'var(--text-muted)', marginBottom: 16 }}>
-              <strong>{settings?.doctorName}</strong> ({settings?.qualification}) specializes in{' '}
-              {settings?.specialization}. Every patient receives dedicated consultation time (~
-              {settings?.averageConsultationTime || 10} mins average) with transparent queue
-              visibility.
+              <strong>{settings?.doctorName || 'Dr. Sanjay Tayade'}</strong> (
+              {settings?.qualification || 'MBBS'}) provides attentive primary and family healthcare
+              at <strong>{settings?.clinicName || 'Dr. Sanjay Tayade Clinic'}</strong>, GTB Nagar,
+              Mumbai. Separate Morning and Evening token queues keep waiting times predictable (~
+              {settings?.averageConsultationTime || 10} mins/patient).
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <span className="badge badge-inprogress">
-                Max {settings?.dailyTokenLimit || 60} Tokens / Day
-              </span>
+              <span className="badge badge-inprogress">Morning Capacity: {morningCap} Tokens</span>
+              <span className="badge badge-inprogress">Evening Capacity: {eveningCap} Tokens</span>
               <span className="badge badge-completed">
                 ~{settings?.averageConsultationTime || 10} Mins / Patient
               </span>
@@ -181,37 +221,36 @@ export default function HomePage({ settings }) {
                 <Clock size={20} />
               </div>
               <div>
-                <h3 style={{ fontSize: '1.15rem' }}>Clinic Timings & Address</h3>
+                <h3 style={{ fontSize: '1.15rem' }}>Consultation Timings (IST)</h3>
                 <span style={{ fontSize: '0.82rem', color: 'var(--text-light)' }}>
-                  Asia/Kolkata (IST) Schedule
+                  Two Independent Daily Sessions
                 </span>
               </div>
             </div>
             <div className="info-list" style={{ marginTop: 0 }}>
               <div className="info-row">
-                <Clock size={18} />
+                <Sun size={18} />
                 <div>
-                  <strong>Hours:</strong> {settings?.openingTime || '09:00'} to{' '}
-                  {settings?.closingTime || '20:00'}
+                  <strong>Morning Session:</strong> 11:00 AM – 2:30 PM (Tokens M001, M002...)
+                </div>
+              </div>
+              <div className="info-row">
+                <Moon size={18} />
+                <div>
+                  <strong>Evening Session:</strong> 6:30 PM – 10:30 PM (Tokens E001, E002...)
                 </div>
               </div>
               <div className="info-row">
                 <CalendarCheck size={18} />
                 <div>
                   <strong>Working Days:</strong>{' '}
-                  {(settings?.workingDays || []).join(', ') || 'Monday - Saturday'}
+                  {(settings?.workingDays || []).join(', ') || 'Monday – Saturday'}
                 </div>
               </div>
               <div className="info-row">
                 <MapPin size={18} />
                 <div>
-                  <strong>Address:</strong> {settings?.address}
-                </div>
-              </div>
-              <div className="info-row">
-                <Phone size={18} />
-                <div>
-                  <strong>Helpline:</strong> {settings?.contactNumber}
+                  <strong>Address:</strong> {clinicAddress}
                 </div>
               </div>
             </div>
@@ -223,24 +262,24 @@ export default function HomePage({ settings }) {
       <section id="book-token" className="section section-alt">
         <div className="container">
           <div className="section-header">
-            <h2>Book Appointment Token & Live Queue</h2>
+            <h2>Book Appointment Token &amp; Live Queue</h2>
             <p>
-              Select today or an upcoming working day to reserve your token number, and monitor the
-              live clinic queue in real time.
+              Select your preferred date and Morning or Evening session to reserve your token, and
+              monitor the live clinic queue in real time.
             </p>
           </div>
 
           <div className="grid-2" style={{ alignItems: 'start' }}>
             <BookingForm settings={settings} />
 
-            {/* 6. Live Patient Queue Section */}
+            {/* Live Patient Queue Section */}
             <div className="card">
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  marginBottom: 18,
+                  marginBottom: 14,
                   flexWrap: 'wrap',
                   gap: 8,
                 }}
@@ -255,12 +294,31 @@ export default function HomePage({ settings }) {
                 </span>
               </div>
 
+              <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${liveSession === 'morning' ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() => setLiveSession('morning')}
+                >
+                  <Sun size={14} />
+                  Morning (11 AM – 2:30 PM)
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${liveSession === 'evening' ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() => setLiveSession('evening')}
+                >
+                  <Moon size={14} />
+                  Evening (6:30 PM – 10:30 PM)
+                </button>
+              </div>
+
               <div className="grid-2" style={{ gap: 14, marginBottom: 18 }}>
                 <div className="queue-kpi queue-kpi-primary">
                   <div className="queue-kpi-label">Currently Consulting</div>
                   <div className="queue-kpi-value">
                     {queue?.currentlyConsulting
-                      ? `Token ${queue.currentlyConsulting.formattedToken}`
+                      ? queue.currentlyConsulting.formattedToken
                       : '---'}
                   </div>
                   {queue?.currentlyConsulting && (
@@ -273,7 +331,7 @@ export default function HomePage({ settings }) {
                 <div className="queue-kpi">
                   <div className="queue-kpi-label">Next Patient</div>
                   <div className="queue-kpi-value">
-                    {queue?.nextToken ? `Token ${queue.nextToken.formattedToken}` : '---'}
+                    {queue?.nextToken ? queue.nextToken.formattedToken : '---'}
                   </div>
                   <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 4 }}>
                     Waiting: {queue?.waitingCount ?? 0}
@@ -293,12 +351,12 @@ export default function HomePage({ settings }) {
                   fontSize: '0.9rem',
                 }}
               >
-                <span>Completed Today</span>
+                <span>Completed ({queue?.sessionLabel || 'Session'})</span>
                 <strong>{queue?.completedCount ?? 0} Patients</strong>
               </div>
 
               <Link to="/queue" className="btn btn-outline" style={{ width: '100%' }}>
-                Open Full Live Queue & Track My Token
+                Open Full Live Queue &amp; Track My Token
                 <ArrowRight size={17} />
               </Link>
             </div>
@@ -313,7 +371,7 @@ export default function HomePage({ settings }) {
             <h2>Check Your Booked Token</h2>
             <p>
               Already booked? Enter your 10-digit mobile number and appointment date to view your
-              token status and confirmation.
+              Morning or Evening token status.
             </p>
           </div>
 
@@ -394,7 +452,8 @@ export default function HomePage({ settings }) {
                         <AppointmentStatusBadge status={apt.status} />
                       </div>
                       <div style={{ fontSize: '0.88rem', color: 'var(--text-muted)', marginTop: 4 }}>
-                        {apt.patientName} &bull; {formatReadableDate(apt.appointmentDate)}
+                        {apt.patientName} &bull; {apt.sessionLabel} ({apt.sessionTiming}) &bull;{' '}
+                        {formatReadableDate(apt.appointmentDate)}
                       </div>
                     </div>
                     <div style={{ display: 'flex', gap: 8 }}>
@@ -403,16 +462,94 @@ export default function HomePage({ settings }) {
                         Confirmation
                       </Link>
                       <Link
-                        to={`/queue?token=${apt.tokenNumber}&date=${apt.appointmentDate}`}
+                        to={`/track/${apt.bookingReference}`}
                         className="btn btn-primary btn-sm"
                       >
-                        Track Queue
+                        Track Alerts
                       </Link>
                     </div>
                   </div>
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      </section>
+
+      {/* 8. Contact & Verified Google Maps Location Section */}
+      <section id="location" className="section section-alt">
+        <div className="container">
+          <div className="section-header">
+            <h2>Clinic Location &amp; Directions</h2>
+            <p>
+              Visit {settings?.clinicName || 'Dr. Sanjay Tayade Clinic'} in GTB Nagar, Mumbai.
+            </p>
+          </div>
+
+          <div className="grid-2" style={{ alignItems: 'stretch' }}>
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+              <div>
+                <h3 style={{ fontSize: '1.25rem', marginBottom: 12 }}>
+                  {settings?.clinicName || 'Dr. Sanjay Tayade Clinic'}
+                </h3>
+                <div className="info-list" style={{ marginTop: 0 }}>
+                  <div className="info-row">
+                    <Stethoscope size={18} />
+                    <div>
+                      <strong>Doctor:</strong> {settings?.doctorName || 'Dr. Sanjay Tayade'} (
+                      {settings?.qualification || 'MBBS'})
+                    </div>
+                  </div>
+                  <div className="info-row">
+                    <MapPin size={18} />
+                    <div>
+                      <strong>Address:</strong> {clinicAddress}
+                    </div>
+                  </div>
+                  <div className="info-row">
+                    <Phone size={18} />
+                    <div>
+                      <strong>Phone:</strong> {settings?.contactNumber || '+91 98920 52395'}
+                    </div>
+                  </div>
+                  <div className="info-row">
+                    <Clock size={18} />
+                    <div>
+                      <div>
+                        <strong>Morning:</strong> 11:00 AM – 2:30 PM (IST)
+                      </div>
+                      <div>
+                        <strong>Evening:</strong> 6:30 PM – 10:30 PM (IST)
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <a
+                href={mapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-primary btn-lg"
+                style={{ marginTop: 22 }}
+              >
+                <Navigation size={18} />
+                Get Directions in Google Maps
+              </a>
+            </div>
+
+            <div className="card" style={{ padding: 0, overflow: 'hidden', minHeight: 320 }}>
+              <iframe
+                title="Dr. Sanjay Tayade Clinic Location"
+                src={VERIFIED_MAPS_EMBED}
+                width="100%"
+                height="100%"
+                style={{ border: 0, minHeight: 320, display: 'block' }}
+                allowFullScreen=""
+                loading="lazy"
+                referrerPolicy="no-referrer-when-downgrade"
+              />
+            </div>
           </div>
         </div>
       </section>

@@ -72,10 +72,28 @@ const formatReadableDateIST = (dateStr) => {
 };
 
 /**
- * Formats token number as 3-digit padded string (e.g. 1 -> "001", 25 -> "025").
+ * Returns current time in minutes since midnight in Asia/Kolkata (0..1439).
  */
-const formatTokenNumber = (num) => {
-  return String(num).padStart(3, '0');
+const getCurrentMinutesIST = () => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date());
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value || 0);
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+  return hour * 60 + minute;
+};
+
+/**
+ * Formats token number with optional session prefix: M001 / E001 (or 001 if no session).
+ */
+const formatTokenNumber = (num, session) => {
+  const padded = String(num).padStart(3, '0');
+  if (session === 'morning') return `M${padded}`;
+  if (session === 'evening') return `E${padded}`;
+  return padded;
 };
 
 /**
@@ -97,6 +115,7 @@ module.exports = {
   TIMEZONE,
   WEEKDAYS,
   getTodayIST,
+  getCurrentMinutesIST,
   isValidDateString,
   isPastDateIST,
   getWeekdayIST,

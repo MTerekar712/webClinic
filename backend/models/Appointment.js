@@ -30,6 +30,12 @@ const appointmentSchema = new mongoose.Schema({
     required: true,
     min: 1,
   },
+  session: {
+    type: String,
+    enum: ['morning', 'evening'],
+    default: 'morning',
+    required: true,
+  },
   appointmentDate: {
     type: String,
     required: [true, 'Appointment date is required'],
@@ -67,15 +73,15 @@ const appointmentSchema = new mongoose.Schema({
   },
 });
 
-// Ensure token numbers are strictly unique per appointmentDate
-appointmentSchema.index({ appointmentDate: 1, tokenNumber: 1 }, { unique: true });
+// Ensure token numbers are strictly unique per appointmentDate and session
+appointmentSchema.index({ appointmentDate: 1, session: 1, tokenNumber: 1 }, { unique: true });
 
-// Fast lookup for queue and admin filtering
-appointmentSchema.index({ appointmentDate: 1, status: 1, tokenNumber: 1 });
+// Fast lookup for session queue and admin filtering
+appointmentSchema.index({ appointmentDate: 1, session: 1, status: 1, tokenNumber: 1 });
 
-// Prevent duplicate active bookings for the same mobile number on the same date
+// Prevent duplicate active bookings for the same mobile number, date, and session
 appointmentSchema.index(
-  { appointmentDate: 1, mobile: 1 },
+  { appointmentDate: 1, session: 1, mobile: 1 },
   {
     unique: true,
     partialFilterExpression: {

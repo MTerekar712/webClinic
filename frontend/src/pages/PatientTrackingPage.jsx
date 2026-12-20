@@ -338,6 +338,7 @@ export default function PatientTrackingPage() {
           <h1 style={{ fontSize: '1.65rem' }}>Live Turn Tracker</h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
             Ref: <strong>{appointment.bookingReference}</strong> &bull;{' '}
+            {appointment.sessionLabel} ({appointment.sessionTiming}) &bull;{' '}
             {formatReadableDate(appointment.appointmentDate)}
           </p>
         </div>

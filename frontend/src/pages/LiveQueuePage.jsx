@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Wifi,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useLiveQueue } from '../hooks/useLiveQueue';
 import { queueApi } from '../services/api';
@@ -18,12 +20,16 @@ import { getTodayIST, formatReadableDate, formatTimeIST } from '../utils/dateUti
 export default function LiveQueuePage() {
   const [searchParams] = useSearchParams();
   const initialDate = searchParams.get('date') || getTodayIST();
+  const initialSession = searchParams.get('session') === 'evening' ? 'evening' : 'morning';
   const initialToken = searchParams.get('token') || '';
 
   const [selectedDate, setSelectedDate] = useState(initialDate);
-  const { queue, loading, error, connectionMode, refresh } = useLiveQueue(selectedDate);
+  const [selectedSession, setSelectedSession] = useState(initialSession);
+  const { queue, loading, error, connectionMode, refresh } = useLiveQueue(
+    selectedDate,
+    selectedSession
+  );
 
-  // Patient's own token tracking
   const [lookupMode, setLookupMode] = useState(initialToken ? 'token' : 'mobile');
   const [mobileInput, setMobileInput] = useState('');
   const [tokenInput, setTokenInput] = useState(initialToken);
@@ -40,7 +46,7 @@ export default function LiveQueuePage() {
       setPosLoading(true);
       setPosError('');
       try {
-        const params = { date: selectedDate };
+        const params = { date: selectedDate, session: selectedSession };
         if (lookupMode === 'mobile' && m) params.mobile = m;
         else if (t) params.tokenNumber = t;
 
@@ -48,15 +54,14 @@ export default function LiveQueuePage() {
         setMyPosition(res.data);
       } catch (err) {
         setMyPosition(null);
-        setPosError(err.response?.data?.message || 'Token not found for this date.');
+        setPosError(err.response?.data?.message || 'Token not found for this date and session.');
       } finally {
         setPosLoading(false);
       }
     },
-    [lookupMode, mobileInput, tokenInput, selectedDate]
+    [lookupMode, mobileInput, tokenInput, selectedDate, selectedSession]
   );
 
-  // Auto-refresh patient's position whenever live queue updates via Socket.IO
   useEffect(() => {
     if (initialToken && tokenInput) {
       fetchMyPosition({ tokenNumber: tokenInput });
@@ -69,8 +74,8 @@ export default function LiveQueuePage() {
       setPosError('Please enter a valid 10-digit Indian mobile number.');
       return;
     }
-    if (lookupMode === 'token' && (!/^\d+$/.test(tokenInput.trim()) || Number(tokenInput) < 1)) {
-      setPosError('Please enter a valid token number.');
+    if (lookupMode === 'token' && !/^[MEme]?\d+$/.test(tokenInput.trim())) {
+      setPosError('Please enter a valid token number (e.g. M001, E001, or 1).');
       return;
     }
     fetchMyPosition();
@@ -85,7 +90,7 @@ export default function LiveQueuePage() {
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: 16,
-          marginBottom: 24,
+          marginBottom: 18,
         }}
       >
         <div>
@@ -94,7 +99,8 @@ export default function LiveQueuePage() {
             <h1 style={{ fontSize: '1.8rem' }}>Live Clinic Queue</h1>
           </div>
           <p style={{ color: 'var(--text-muted)', marginTop: 4 }}>
-            {queue?.clinicName || 'Clinic'} &bull; {queue?.doctorName || ''} &bull;{' '}
+            {queue?.doctorName || 'Dr. Sanjay Tayade'} &bull;{' '}
+            {queue?.sessionLabel || 'Session'} ({queue?.sessionTiming || ''}) &bull;{' '}
             {formatReadableDate(selectedDate)}
           </p>
         </div>
@@ -123,6 +129,34 @@ export default function LiveQueuePage() {
         </div>
       </div>
 
+      {/* Session Tabs */}
+      <div style={{ display: 'flex', gap: 10, marginBottom: 22, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className={`btn ${selectedSession === 'morning' ? 'btn-primary' : 'btn-outline'}`}
+          onClick={() => {
+            setSelectedSession('morning');
+            setMyPosition(null);
+            setPosError('');
+          }}
+        >
+          <Sun size={17} />
+          Morning Session (11:00 AM – 2:30 PM)
+        </button>
+        <button
+          type="button"
+          className={`btn ${selectedSession === 'evening' ? 'btn-primary' : 'btn-outline'}`}
+          onClick={() => {
+            setSelectedSession('evening');
+            setMyPosition(null);
+            setPosError('');
+          }}
+        >
+          <Moon size={17} />
+          Evening Session (6:30 PM – 10:30 PM)
+        </button>
+      </div>
+
       {error && (
         <div className="alert alert-error">
           <AlertCircle size={18} />
@@ -135,9 +169,7 @@ export default function LiveQueuePage() {
         <div className="queue-kpi queue-kpi-primary">
           <div className="queue-kpi-label">Currently Consulting</div>
           <div className="queue-kpi-value">
-            {queue?.currentlyConsulting
-              ? `Token ${queue.currentlyConsulting.formattedToken}`
-              : 'None'}
+            {queue?.currentlyConsulting ? queue.currentlyConsulting.formattedToken : 'None'}
           </div>
           <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 4 }}>
             {queue?.currentlyConsulting
@@ -149,7 +181,7 @@ export default function LiveQueuePage() {
         <div className="queue-kpi">
           <div className="queue-kpi-label">Next Token</div>
           <div className="queue-kpi-value">
-            {queue?.nextToken ? `Token ${queue.nextToken.formattedToken}` : '---'}
+            {queue?.nextToken ? queue.nextToken.formattedToken : '---'}
           </div>
           <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 4 }}>
             Be ready near consultation room
@@ -160,7 +192,7 @@ export default function LiveQueuePage() {
           <div className="queue-kpi-label">Patients Waiting</div>
           <div className="queue-kpi-value">{loading ? '...' : queue?.waitingCount ?? 0}</div>
           <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 4 }}>
-            ~{queue?.averageConsultationTime || 10} min avg / patient
+            Available: {queue?.availableTokens ?? 0} / {queue?.capacity ?? 0}
           </div>
         </div>
 
@@ -180,8 +212,8 @@ export default function LiveQueuePage() {
         <div className="card card-elevated">
           <h2 style={{ fontSize: '1.25rem', marginBottom: 6 }}>Track Your Token Position</h2>
           <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', marginBottom: 16 }}>
-            Check your live queue position and estimated waiting time. Your personal details remain
-            private.
+            Check your live queue position in the{' '}
+            <strong>{selectedSession === 'morning' ? 'Morning' : 'Evening'} Session</strong>.
           </p>
 
           <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
@@ -215,12 +247,11 @@ export default function LiveQueuePage() {
               />
             ) : (
               <input
-                type="number"
-                min={1}
+                type="text"
                 className="form-input"
-                placeholder="Enter token number (e.g. 18)"
+                placeholder="e.g. M005 or E003"
                 value={tokenInput}
-                onChange={(e) => setTokenInput(e.target.value)}
+                onChange={(e) => setTokenInput(e.target.value.toUpperCase())}
                 required
               />
             )}
@@ -256,7 +287,9 @@ export default function LiveQueuePage() {
                 }}
               >
                 <div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-light)' }}>Your Token</div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-light)' }}>
+                    {myPosition.sessionLabel}
+                  </div>
                   <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--primary)' }}>
                     Token {myPosition.formattedToken}
                   </div>
@@ -286,7 +319,9 @@ export default function LiveQueuePage() {
               {myPosition.status === 'In Progress' && (
                 <div className="alert alert-info" style={{ marginBottom: 0 }}>
                   <Clock size={18} />
-                  <span>It is your turn now! Please proceed to the doctor&apos;s consultation room.</span>
+                  <span>
+                    It&apos;s your turn! Please proceed to the doctor&apos;s cabin.
+                  </span>
                 </div>
               )}
 
@@ -316,7 +351,9 @@ export default function LiveQueuePage() {
         <div className="card">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
             <Users size={20} color="var(--primary)" />
-            <h2 style={{ fontSize: '1.25rem' }}>Waiting Queue Board</h2>
+            <h2 style={{ fontSize: '1.25rem' }}>
+              {selectedSession === 'morning' ? 'Morning' : 'Evening'} Waiting Queue Board
+            </h2>
           </div>
           <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: 14 }}>
             Only token numbers are displayed to protect patient privacy.
@@ -326,13 +363,13 @@ export default function LiveQueuePage() {
             <div className="token-chip-grid">
               {queue.waitingTokens.map((item) => (
                 <div key={item.tokenNumber} className="token-chip">
-                  #{item.formattedToken}
+                  {item.formattedToken}
                 </div>
               ))}
             </div>
           ) : (
             <p style={{ color: 'var(--text-light)', fontSize: '0.9rem' }}>
-              No patients currently waiting in queue.
+              No patients currently waiting in this session.
             </p>
           )}
 
@@ -341,13 +378,13 @@ export default function LiveQueuePage() {
             <div className="token-chip-grid">
               {queue.completedTokens.map((item) => (
                 <div key={item.tokenNumber} className="token-chip token-chip-completed">
-                  #{item.formattedToken}
+                  {item.formattedToken}
                 </div>
               ))}
             </div>
           ) : (
             <p style={{ color: 'var(--text-light)', fontSize: '0.9rem' }}>
-              No completed consultations yet for this date.
+              No completed consultations yet for this session.
             </p>
           )}
         </div>

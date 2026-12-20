@@ -69,6 +69,14 @@ router.put(
       .optional()
       .isInt({ min: 1, max: 500 })
       .withMessage('Daily token limit must be between 1 and 500.'),
+    body('morningTokenLimit')
+      .optional()
+      .isInt({ min: 1, max: 500 })
+      .withMessage('Morning token limit must be between 1 and 500.'),
+    body('eveningTokenLimit')
+      .optional()
+      .isInt({ min: 1, max: 500 })
+      .withMessage('Evening token limit must be between 1 and 500.'),
     body('averageConsultationTime')
       .optional()
       .isInt({ min: 1, max: 120 })

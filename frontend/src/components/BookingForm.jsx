@@ -1,6 +1,15 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Calendar, User, Phone, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
+import {
+  Calendar,
+  User,
+  Phone,
+  ArrowRight,
+  AlertCircle,
+  CheckCircle2,
+  Sun,
+  Moon,
+} from 'lucide-react';
 import { appointmentApi } from '../services/api';
 import { getTodayIST, getWeekdayIST, formatReadableDate } from '../utils/dateUtils';
 
@@ -11,6 +20,10 @@ export default function BookingForm({ settings, onBooked }) {
   const [patientName, setPatientName] = useState('');
   const [mobile, setMobile] = useState('');
   const [appointmentDate, setAppointmentDate] = useState(todayIST);
+  const [session, setSession] = useState('morning');
+  const [availability, setAvailability] = useState(null);
+  const [availLoading, setAvailLoading] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [existingAppointmentId, setExistingAppointmentId] = useState(null);
@@ -22,6 +35,31 @@ export default function BookingForm({ settings, onBooked }) {
   const selectedWeekday = getWeekdayIST(appointmentDate);
   const isWorkingDay =
     !settings?.workingDays || settings.workingDays.includes(selectedWeekday);
+
+  useEffect(() => {
+    if (!appointmentDate || appointmentDate < todayIST) return;
+    let active = true;
+    setAvailLoading(true);
+    appointmentApi
+      .getAvailability(appointmentDate)
+      .then((res) => {
+        if (!active) return;
+        setAvailability(res.data);
+        // Auto-switch to evening if morning has ended for today and evening is open
+        if (!res.data.morning.isOpen && res.data.evening.isOpen) {
+          setSession('evening');
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setAvailLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [appointmentDate, todayIST, settings?.averageConsultationTime, settings?.bookingEnabled]);
+
+  const selectedSessionInfo = availability ? availability[session] : null;
 
   const validate = () => {
     const trimmedName = patientName.trim();
@@ -41,6 +79,9 @@ export default function BookingForm({ settings, onBooked }) {
     }
     if (!isWorkingDay) {
       return `The clinic is closed on ${selectedWeekday}s. Please choose a working day.`;
+    }
+    if (selectedSessionInfo && !selectedSessionInfo.isOpen) {
+      return selectedSessionInfo.closedReason || 'Selected session is not available.';
     }
     return '';
   };
@@ -66,6 +107,7 @@ export default function BookingForm({ settings, onBooked }) {
         patientName: patientName.trim(),
         mobile: mobile.trim(),
         appointmentDate,
+        session,
       });
 
       if (onBooked) {
@@ -86,10 +128,10 @@ export default function BookingForm({ settings, onBooked }) {
 
   return (
     <div className="card card-elevated">
-      <div style={{ marginBottom: 20 }}>
+      <div style={{ marginBottom: 18 }}>
         <h3 style={{ fontSize: '1.35rem', marginBottom: 4 }}>Book Your Clinic Token</h3>
         <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-          No account or password needed. Receive instant token confirmation.
+          {settings?.doctorName || 'Dr. Sanjay Tayade'} &bull; Select date and consultation session.
         </p>
       </div>
 
@@ -125,7 +167,7 @@ export default function BookingForm({ settings, onBooked }) {
       <form onSubmit={handleSubmit} noValidate>
         <div className="form-group">
           <label className="form-label" htmlFor="patientName">
-            Patient Full Name
+            1. Patient Full Name
           </label>
           <div style={{ position: 'relative' }}>
             <User
@@ -154,7 +196,7 @@ export default function BookingForm({ settings, onBooked }) {
 
         <div className="form-group">
           <label className="form-label" htmlFor="mobile">
-            10-Digit Mobile Number (India)
+            2. 10-Digit Mobile Number (India)
           </label>
           <div style={{ position: 'relative' }}>
             <Phone
@@ -186,7 +228,7 @@ export default function BookingForm({ settings, onBooked }) {
 
         <div className="form-group">
           <label className="form-label" htmlFor="appointmentDate">
-            Appointment Date
+            3. Appointment Date
           </label>
           <div style={{ position: 'relative' }}>
             <Calendar
@@ -220,13 +262,81 @@ export default function BookingForm({ settings, onBooked }) {
           </span>
         </div>
 
+        <div className="form-group">
+          <label className="form-label">4. Select Consultation Session (IST)</label>
+          <div className="grid-2" style={{ gap: 10 }}>
+            {[
+              {
+                key: 'morning',
+                title: 'Morning Session',
+                timing: '11:00 AM – 2:30 PM',
+                icon: Sun,
+                info: availability?.morning,
+              },
+              {
+                key: 'evening',
+                title: 'Evening Session',
+                timing: '6:30 PM – 10:30 PM',
+                icon: Moon,
+                info: availability?.evening,
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              const isSelected = session === item.key;
+              const isClosed = item.info && !item.info.isOpen;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setSession(item.key)}
+                  disabled={bookingDisabled || submitting}
+                  style={{
+                    textAlign: 'left',
+                    padding: '12px 14px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: isSelected
+                      ? '2px solid var(--primary)'
+                      : '1px solid var(--border)',
+                    background: isSelected ? '#eff6ff' : '#ffffff',
+                    opacity: isClosed ? 0.72 : 1,
+                    transition: 'var(--transition)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.92rem', color: isSelected ? 'var(--primary)' : 'var(--text-main)' }}>
+                    <Icon size={16} />
+                    <span>{item.title}</span>
+                  </div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 3 }}>
+                    {item.timing}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 600, marginTop: 6, color: isClosed ? 'var(--danger)' : 'var(--success)' }}>
+                    {availLoading
+                      ? 'Checking tokens...'
+                      : item.info
+                      ? item.info.isOpen
+                        ? `${item.info.availableTokens} / ${item.info.capacity} tokens available`
+                        : item.info.closedReason || 'Unavailable'
+                      : ''}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <button
           type="submit"
           className="btn btn-primary btn-lg"
           style={{ width: '100%', marginTop: 8 }}
-          disabled={bookingDisabled || submitting}
+          disabled={
+            bookingDisabled ||
+            submitting ||
+            (selectedSessionInfo && !selectedSessionInfo.isOpen)
+          }
         >
-          {submitting ? 'Generating Token...' : 'Book Token'}
+          {submitting
+            ? 'Generating Token...'
+            : `Confirm ${session === 'morning' ? 'Morning' : 'Evening'} Token`}
           <ArrowRight size={18} />
         </button>
 
@@ -242,7 +352,7 @@ export default function BookingForm({ settings, onBooked }) {
           }}
         >
           <CheckCircle2 size={14} color="var(--success)" />
-          <span>Token numbers reset daily &bull; Instant live queue tracking</span>
+          <span>Separate Morning (M) &amp; Evening (E) queues &bull; Instant live tracking</span>
         </div>
       </form>
     </div>

@@ -1,7 +1,9 @@
 const Admin = require('../models/Admin');
 const { getClinicSettings } = require('../services/settingsService');
+const { migrateLegacyData } = require('./migrateLegacyData');
 
 const ensureDefaultAdminAndSettings = async () => {
+  await migrateLegacyData();
   await getClinicSettings();
 
   const existingCount = await Admin.countDocuments();

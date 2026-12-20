@@ -16,6 +16,8 @@ const notificationSchema = new mongoose.Schema({
     type: String,
     enum: [
       'TURN_NOW',
+      'AHEAD_20',
+      'AHEAD_15',
       'AHEAD_10',
       'AHEAD_5',
       'AHEAD_3',

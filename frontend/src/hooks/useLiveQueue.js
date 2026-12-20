@@ -5,12 +5,13 @@ import { getTodayIST } from '../utils/dateUtils';
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
 
-export const useLiveQueue = (dateStr) => {
+export const useLiveQueue = (dateStr, session = 'morning') => {
   const targetDate = dateStr || getTodayIST();
+  const targetSession = session === 'evening' ? 'evening' : 'morning';
   const [queue, setQueue] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [connectionMode, setConnectionMode] = useState('connecting'); // 'realtime' | 'polling' | 'connecting'
+  const [connectionMode, setConnectionMode] = useState('connecting');
   const socketRef = useRef(null);
   const pollTimerRef = useRef(null);
 
@@ -18,8 +19,8 @@ export const useLiveQueue = (dateStr) => {
     try {
       const res =
         targetDate === getTodayIST()
-          ? await queueApi.getLive()
-          : await queueApi.getByDate(targetDate);
+          ? await queueApi.getLive(targetSession)
+          : await queueApi.getByDate(targetDate, targetSession);
       setQueue(res.data);
       setError('');
     } catch (err) {
@@ -27,7 +28,7 @@ export const useLiveQueue = (dateStr) => {
     } finally {
       setLoading(false);
     }
-  }, [targetDate]);
+  }, [targetDate, targetSession]);
 
   useEffect(() => {
     setLoading(true);
@@ -47,7 +48,7 @@ export const useLiveQueue = (dateStr) => {
     };
 
     const socket = io(SOCKET_URL, {
-      query: { date: targetDate },
+      query: { date: targetDate, session: targetSession },
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: Infinity,
@@ -59,11 +60,15 @@ export const useLiveQueue = (dateStr) => {
     socket.on('connect', () => {
       setConnectionMode('realtime');
       stopPolling();
-      socket.emit('queue:subscribe', targetDate);
+      socket.emit('queue:subscribe', { date: targetDate, session: targetSession });
     });
 
     socket.on('queue:updated', (snapshot) => {
-      if (snapshot && snapshot.date === targetDate) {
+      if (
+        snapshot &&
+        snapshot.date === targetDate &&
+        snapshot.session === targetSession
+      ) {
         setQueue(snapshot);
         setLoading(false);
         setError('');
@@ -82,7 +87,7 @@ export const useLiveQueue = (dateStr) => {
       stopPolling();
       socket.disconnect();
     };
-  }, [targetDate, fetchSnapshot]);
+  }, [targetDate, targetSession, fetchSnapshot]);
 
   return {
     queue,

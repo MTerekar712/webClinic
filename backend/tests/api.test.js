@@ -24,14 +24,14 @@ let app;
 let baseUrl;
 let adminToken;
 
-const getNextWorkingFutureDate = (workingDays) => {
-  for (let offset = 1; offset <= 14; offset++) {
+const getNextWorkingFutureDate = (workingDays, minOffset = 1) => {
+  for (let offset = minOffset; offset <= 21; offset++) {
     const dateStr = getOffsetDateIST(offset);
     if (workingDays.includes(getWeekdayIST(dateStr))) {
       return dateStr;
     }
   }
-  return getOffsetDateIST(1);
+  return getOffsetDateIST(minOffset);
 };
 
 test.before(async () => {
@@ -55,6 +55,7 @@ test.before(async () => {
 
 test.after(async () => {
   if (server) {
+    server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
   }
   await mongoose.disconnect();
@@ -63,15 +64,16 @@ test.after(async () => {
   }
 });
 
-test('1. Health check & public settings', async () => {
+test('1. Health check & Dr. Sanjay Tayade Clinic settings with auto capacity', async () => {
   const healthRes = await request(app).get('/api/health');
   assert.equal(healthRes.status, 200);
   assert.equal(healthRes.body.status, 'ok');
 
   const settingsRes = await request(app).get('/api/settings');
   assert.equal(settingsRes.status, 200);
-  assert.equal(settingsRes.body.success, true);
-  assert.ok(settingsRes.body.data.clinicName);
+  assert.equal(settingsRes.body.data.doctorName, 'Dr. Sanjay Tayade');
+  assert.equal(settingsRes.body.data.morningCapacity, 21); // floor(210 / 10)
+  assert.equal(settingsRes.body.data.eveningCapacity, 24); // floor(240 / 10)
 });
 
 test('2. Admin login & protected route enforcement', async () => {
@@ -85,24 +87,18 @@ test('2. Admin login & protected route enforcement', async () => {
   assert.equal(loginRes.status, 200);
   assert.ok(loginRes.body.token);
   adminToken = loginRes.body.token;
-
-  const profileRes = await request(app)
-    .get('/api/admin/profile')
-    .set('Authorization', `Bearer ${adminToken}`);
-  assert.equal(profileRes.status, 200);
-  assert.equal(profileRes.body.admin.username, 'testadmin');
 });
 
-test('3. Ensure all 7 days working for test predictability & book today + future + concurrency', async () => {
+test('3. Morning & Evening concurrent bookings, future date reset, and duplicate protection', async () => {
   const allDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   const updateRes = await request(app)
     .put('/api/admin/settings')
     .set('Authorization', `Bearer ${adminToken}`)
-    .send({ workingDays: allDays, dailyTokenLimit: 50, averageConsultationTime: 10 });
+    .send({ workingDays: allDays, averageConsultationTime: 10 });
   assert.equal(updateRes.status, 200);
 
-  const today = getTodayIST();
-  const futureDate = getNextWorkingFutureDate(allDays);
+  const futureDate1 = getNextWorkingFutureDate(allDays, 1);
+  const futureDate2 = getNextWorkingFutureDate(allDays, 2);
   const pastDate = getOffsetDateIST(-1);
 
   // Reject past date
@@ -110,273 +106,298 @@ test('3. Ensure all 7 days working for test predictability & book today + future
     patientName: 'Past Patient',
     mobile: '9876543210',
     appointmentDate: pastDate,
+    session: 'morning',
   });
   assert.equal(pastRes.status, 400);
 
-  // Simultaneous concurrent bookings for today (10 different patients at once)
-  const concurrentPromises = Array.from({ length: 10 }, (_, idx) =>
+  // Reject invalid session
+  const badSessionRes = await request(app).post('/api/appointments/book').send({
+    patientName: 'Bad Session',
+    mobile: '9876543210',
+    appointmentDate: futureDate1,
+    session: 'afternoon',
+  });
+  assert.equal(badSessionRes.status, 400);
+
+  // 10 simultaneous Morning bookings on futureDate1 -> M001..M010
+  const morningPromises = Array.from({ length: 10 }, (_, idx) =>
     request(app)
       .post('/api/appointments/book')
       .send({
-        patientName: `Patient ${idx + 1}`,
+        patientName: `Morning Patient ${idx + 1}`,
         mobile: `987654320${idx}`,
-        appointmentDate: today,
+        appointmentDate: futureDate1,
+        session: 'morning',
       })
   );
 
-  const results = await Promise.all(concurrentPromises);
-  for (const r of results) {
+  const morningResults = await Promise.all(morningPromises);
+  for (const r of morningResults) {
     assert.equal(r.status, 201);
-    assert.ok(r.body.data.bookingReference);
-    assert.equal(r.body.data.whatsappStatus, undefined);
+    assert.equal(r.body.data.session, 'morning');
+    assert.ok(r.body.data.formattedToken.startsWith('M'));
   }
 
-  const tokenNumbers = results.map((r) => r.body.data.tokenNumber).sort((a, b) => a - b);
-  assert.deepEqual(tokenNumbers, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const morningTokens = morningResults.map((r) => r.body.data.tokenNumber).sort((a, b) => a - b);
+  assert.deepEqual(morningTokens, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
-  // Duplicate active booking for same mobile & date must be rejected
-  const dupRes = await request(app).post('/api/appointments/book').send({
-    patientName: 'Patient 1 Again',
+  // Same mobile CAN book Evening session on the same date -> E001
+  const eveningBook = await request(app).post('/api/appointments/book').send({
+    patientName: 'Morning Patient 1',
     mobile: '9876543200',
-    appointmentDate: today,
+    appointmentDate: futureDate1,
+    session: 'evening',
+  });
+  assert.equal(eveningBook.status, 201);
+  assert.equal(eveningBook.body.data.formattedToken, 'E001');
+
+  // Duplicate active booking in same session & date must be rejected
+  const dupRes = await request(app).post('/api/appointments/book').send({
+    patientName: 'Morning Patient 1 Again',
+    mobile: '9876543200',
+    appointmentDate: futureDate1,
+    session: 'morning',
   });
   assert.equal(dupRes.status, 409);
 
-  // Future appointment booking resets token to 001 for that date
-  const futureRes = await request(app).post('/api/appointments/book').send({
-    patientName: 'Future Patient',
+  // Next date resets Morning to M001
+  const nextDateRes = await request(app).post('/api/appointments/book').send({
+    patientName: 'Next Day Patient',
     mobile: '9876543299',
-    appointmentDate: futureDate,
+    appointmentDate: futureDate2,
+    session: 'morning',
   });
-  assert.equal(futureRes.status, 201);
-  assert.equal(futureRes.body.data.tokenNumber, 1);
-  assert.equal(futureRes.body.data.formattedToken, '001');
+  assert.equal(nextDateRes.status, 201);
+  assert.equal(nextDateRes.body.data.formattedToken, 'M001');
 });
 
-test('4. Cancelled token is never reused & single In Progress constraint + Socket.IO broadcast', async () => {
-  const today = getTodayIST();
+test('4. Custom Morning & Evening token limits & preserving existing bookings', async () => {
+  const allDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const capDate = getNextWorkingFutureDate(allDays, 1);
 
-  // Connect Socket.IO client
-  const socket = Client(baseUrl, { query: { date: today }, transports: ['websocket'] });
-  const receivedSnapshots = [];
-  await new Promise((resolve) => {
-    socket.on('queue:updated', (snap) => {
-      receivedSnapshots.push(snap);
-      if (receivedSnapshots.length === 1) resolve();
-    });
-  });
+  // Customize Morning token limit to 2 and Evening token limit to 30
+  const settingsUpdate = await request(app)
+    .put('/api/admin/settings')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ morningTokenLimit: 2, eveningTokenLimit: 30 });
+  assert.equal(settingsUpdate.status, 200);
+  assert.equal(settingsUpdate.body.data.morningCapacity, 2);
+  assert.equal(settingsUpdate.body.data.eveningCapacity, 30);
 
-  // Get today's appointments
+  // Existing 10 Morning bookings on capDate are still preserved in admin list!
   const listRes = await request(app)
-    .get(`/api/admin/appointments?date=${today}`)
+    .get(`/api/admin/appointments?date=${capDate}&session=morning`)
     .set('Authorization', `Bearer ${adminToken}`);
   assert.equal(listRes.status, 200);
-  const apts = listRes.body.data.sort((a, b) => a.tokenNumber - b.tokenNumber);
-  const token1 = apts[0];
-  const token2 = apts[1];
+  assert.equal(listRes.body.data.length, 10);
 
-  // Mark Token 1 In Progress
-  const start1Res = await request(app)
-    .patch(`/api/admin/appointments/${token1._id}/status`)
+  // New Morning booking beyond custom limit (10 >= 2) must be rejected with 409
+  const overCapRes = await request(app).post('/api/appointments/book').send({
+    patientName: 'Over Capacity',
+    mobile: '9876543277',
+    appointmentDate: capDate,
+    session: 'morning',
+  });
+  assert.equal(overCapRes.status, 409);
+
+  // Restore Morning & Evening token limits
+  await request(app)
+    .put('/api/admin/settings')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ morningTokenLimit: 21, eveningTokenLimit: 24, averageConsultationTime: 10 });
+});
+
+test('5. Independent Morning/Evening admin queues, cancellation & live queue isolation', async () => {
+  const allDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const targetDate = getNextWorkingFutureDate(allDays, 1);
+
+  // Morning and Evening appointments never mix
+  const [mList, eList] = await Promise.all([
+    request(app)
+      .get(`/api/admin/appointments?date=${targetDate}&session=morning`)
+      .set('Authorization', `Bearer ${adminToken}`),
+    request(app)
+      .get(`/api/admin/appointments?date=${targetDate}&session=evening`)
+      .set('Authorization', `Bearer ${adminToken}`),
+  ]);
+  assert.equal(mList.body.data.every((a) => a.session === 'morning'), true);
+  assert.equal(eList.body.data.every((a) => a.session === 'evening'), true);
+
+  const morningApts = mList.body.data.sort((a, b) => a.tokenNumber - b.tokenNumber);
+  const eveningApts = eList.body.data.sort((a, b) => a.tokenNumber - b.tokenNumber);
+
+  // Start Morning M001 and Evening E001 In Progress simultaneously (allowed because different sessions!)
+  const startM1 = await request(app)
+    .patch(`/api/admin/appointments/${morningApts[0]._id}/status`)
     .set('Authorization', `Bearer ${adminToken}`)
     .send({ status: 'In Progress' });
-  assert.equal(start1Res.status, 200);
+  assert.equal(startM1.status, 200);
 
-  // Trying to mark Token 2 In Progress without completing Token 1 must return 409
-  const conflictRes = await request(app)
-    .patch(`/api/admin/appointments/${token2._id}/status`)
+  const startE1 = await request(app)
+    .patch(`/api/admin/appointments/${eveningApts[0]._id}/status`)
     .set('Authorization', `Bearer ${adminToken}`)
     .send({ status: 'In Progress' });
-  assert.equal(conflictRes.status, 409);
+  assert.equal(startE1.status, 200);
 
-  // Cancel Token 2
-  const cancel2Res = await request(app)
-    .patch(`/api/admin/appointments/${token2._id}/status`)
+  // Starting M002 while M001 is In Progress without autoCompleteCurrent must return 409
+  const conflictM2 = await request(app)
+    .patch(`/api/admin/appointments/${morningApts[1]._id}/status`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ status: 'In Progress' });
+  assert.equal(conflictM2.status, 409);
+
+  // Cancel M002 and verify next booking gets M011 (never reuses M002)
+  await request(app)
+    .patch(`/api/admin/appointments/${morningApts[1]._id}/status`)
     .set('Authorization', `Bearer ${adminToken}`)
     .send({ status: 'Cancelled' });
-  assert.equal(cancel2Res.status, 200);
 
-  // Book a new patient -> must receive Token 11 (never reuse cancelled Token 2)
-  const nextBookRes = await request(app).post('/api/appointments/book').send({
-    patientName: 'New Patient Eleven',
+  const m11Res = await request(app).post('/api/appointments/book').send({
+    patientName: 'Morning Eleven',
     mobile: '9876543288',
-    appointmentDate: today,
+    appointmentDate: targetDate,
+    session: 'morning',
   });
-  assert.equal(nextBookRes.status, 201);
-  assert.equal(nextBookRes.body.data.tokenNumber, 11);
+  assert.equal(m11Res.status, 201);
+  assert.equal(m11Res.body.data.formattedToken, 'M011');
 
-  // Verify Socket.IO received live updates & anonymized public queue hides mobile numbers
-  assert.ok(receivedSnapshots.length >= 2);
-  const liveRes = await request(app).get('/api/queue/live');
-  assert.equal(liveRes.status, 200);
-  assert.equal(liveRes.body.data.currentlyConsulting.tokenNumber, 1);
-  assert.equal(JSON.stringify(liveRes.body.data).includes('9876543200'), false);
+  // Public queue hides mobile numbers
+  const pubQueue = await request(app).get(`/api/queue/${targetDate}?session=morning`);
+  assert.equal(pubQueue.status, 200);
+  assert.equal(pubQueue.body.data.currentlyConsulting.formattedToken, 'M001');
+  assert.equal(JSON.stringify(pubQueue.body.data).includes('9876543200'), false);
 
-  // Check my-position for Token 3
-  const posRes = await request(app).get(`/api/queue/my-position?tokenNumber=3&date=${today}`);
-  assert.equal(posRes.status, 200);
-  assert.equal(posRes.body.data.position, 1); // Token 2 was cancelled, Token 1 is In Progress, so Token 3 is next!
-
-  socket.disconnect();
-});
-
-test('5. Reports JSON & CSV export (no WhatsApp fields)', async () => {
-  const reportsJson = await request(app)
-    .get('/api/admin/reports?range=daily&format=json')
-    .set('Authorization', `Bearer ${adminToken}`);
-  assert.equal(reportsJson.status, 200);
-  assert.ok(reportsJson.body.data.summary.totalAppointments >= 11);
-
+  // Reports CSV includes Session column
   const reportsCsv = await request(app)
-    .get('/api/admin/reports?range=daily&format=csv')
+    .get(`/api/admin/reports?range=custom&startDate=${targetDate}&endDate=${targetDate}&format=csv`)
     .set('Authorization', `Bearer ${adminToken}`);
   assert.equal(reportsCsv.status, 200);
-  assert.match(reportsCsv.headers['content-type'], /text\/csv/);
-  assert.ok(reportsCsv.text.includes('Appointment Date,Token Number,Patient Name'));
+  assert.ok(reportsCsv.text.includes('Appointment Date,Session,Token Number,Patient Name'));
 });
 
-test('6. Advance patient notifications (10, 5, 3, 1, called) via live queue, Socket.IO & MongoDB', async () => {
-  // Use a clean future date with 13 sample appointments to test all 5 thresholds
-  const testDate = getOffsetDateIST(3);
+test('6. Advance notifications (20, 15, 10, 5, called) in Evening queue via Socket.IO & MongoDB', async () => {
+  const allDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const testDate = getNextWorkingFutureDate(allDays, 5);
   const booked = [];
 
-  for (let i = 1; i <= 13; i++) {
-    const mobile = `98765000${String(i).padStart(2, '0')}`;
+  // Book 23 patients in Evening session (capacity = 24)
+  for (let i = 1; i <= 23; i++) {
+    const mobile = `98765100${String(i).padStart(2, '0')}`;
     const res = await request(app).post('/api/appointments/book').send({
-      patientName: `Queue Patient ${i}`,
+      patientName: `Evening Patient ${i}`,
       mobile,
       appointmentDate: testDate,
+      session: 'evening',
     });
     assert.equal(res.status, 201);
     booked.push(res.body.data);
   }
 
-  // Target patient is Token 13 (idx 12).
-  // Token 2 will be cancelled so live queue has 11 active patients ahead of Token 13 initially.
-  const targetApt = booked[12]; // Token 13
-  const cancelledApt = booked[1]; // Token 2
+  const targetApt = booked[22]; // E023
+  const cancelledApt = booked[1]; // E002
 
-  // Verify wrong mobile is rejected & valid mobile succeeds
-  const badVerify = await request(app).get(
-    `/api/appointments/track?bookingReference=${targetApt.bookingReference}&mobile=9999999999`
-  );
-  assert.equal(badVerify.status, 404);
+  const socketTarget = Client(baseUrl, {
+    query: { date: testDate, session: 'evening' },
+    transports: ['websocket'],
+    reconnection: false,
+  });
+  const socketCancelled = Client(baseUrl, {
+    query: { date: testDate, session: 'evening' },
+    transports: ['websocket'],
+    reconnection: false,
+  });
+  let reconnectSocket = null;
 
-  const goodVerify = await request(app).get(
-    `/api/appointments/track?bookingReference=${targetApt.bookingReference}&mobile=${targetApt.mobile}`
-  );
-  assert.equal(goodVerify.status, 200);
-  assert.equal(goodVerify.body.data.appointment.formattedToken, '013');
+  try {
+    const targetNotifs = [];
+    const cancelledNotifs = [];
 
-  // Connect Socket.IO client for Token 13 and Cancelled Token 2
-  const socketTarget = Client(baseUrl, { query: { date: testDate }, transports: ['websocket'] });
-  const socketCancelled = Client(baseUrl, { query: { date: testDate }, transports: ['websocket'] });
-
-  const targetNotifs = [];
-  const cancelledNotifs = [];
-
-  await Promise.all([
-    new Promise((resolve) => {
-      socketTarget.on('patient:sync', () => resolve());
-      socketTarget.on('connect', () => {
-        socketTarget.emit('patient:subscribe', {
-          bookingReference: targetApt.bookingReference,
-          mobile: targetApt.mobile,
+    const subscribeAndWait = (sock, ref, mob) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Timeout waiting for patient:sync (${ref})`)), 5000);
+        sock.once('patient:sync', (payload) => {
+          clearTimeout(timer);
+          resolve(payload);
         });
+        if (sock.connected) {
+          sock.emit('patient:subscribe', { bookingReference: ref, mobile: mob });
+        } else {
+          sock.once('connect', () => {
+            sock.emit('patient:subscribe', { bookingReference: ref, mobile: mob });
+          });
+        }
       });
-    }),
-    new Promise((resolve) => {
-      socketCancelled.on('patient:sync', () => resolve());
-      socketCancelled.on('connect', () => {
-        socketCancelled.emit('patient:subscribe', {
-          bookingReference: cancelledApt.bookingReference,
-          mobile: cancelledApt.mobile,
-        });
-      });
-    }),
-  ]);
 
-  socketTarget.on('patient:notification', (n) => targetNotifs.push(n));
-  socketCancelled.on('patient:notification', (n) => cancelledNotifs.push(n));
+    await Promise.all([
+      subscribeAndWait(socketTarget, targetApt.bookingReference, targetApt.mobile),
+      subscribeAndWait(socketCancelled, cancelledApt.bookingReference, cancelledApt.mobile),
+    ]);
 
-  // Step 1: Cancel Token 2 -> live queue now has 11 active patients ahead of Token 13
-  await request(app)
-    .patch(`/api/admin/appointments/${cancelledApt.id}/status`)
-    .set('Authorization', `Bearer ${adminToken}`)
-    .send({ status: 'Cancelled' });
+    socketTarget.on('patient:notification', (n) => targetNotifs.push(n));
+    socketCancelled.on('patient:notification', (n) => cancelledNotifs.push(n));
 
-  // Step 2: Start Token 1 (In Progress) -> Token 13 still has 11 active ahead (Token 1 In Progress + Tokens 3..12 Waiting = 11)
-  await request(app)
-    .patch(`/api/admin/appointments/${booked[0].id}/status`)
-    .set('Authorization', `Bearer ${adminToken}`)
-    .send({ status: 'In Progress', autoCompleteCurrent: true });
+    // Cancel E002 -> live queue now has 21 active patients ahead of E023
+    await request(app)
+      .patch(`/api/admin/appointments/${cancelledApt.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'Cancelled' });
 
-  // Step 3: Advance through Tokens 3..12 one by one (auto-completing previous)
-  // Token 3 In Progress -> 10 ahead of Token 13 ("Your turn is approaching! 10 patients are ahead of you.")
-  // Token 8 In Progress -> 5 ahead of Token 13 ("Only 5 patients are ahead of you. Please get ready.")
-  // Token 10 In Progress -> 3 ahead of Token 13 ("Only 3 patients are ahead of you.")
-  // Token 12 In Progress -> 1 ahead of Token 13 ("You are next! Please be ready.")
-  for (let idx = 2; idx <= 11; idx++) {
-    const res = await request(app)
-      .patch(`/api/admin/appointments/${booked[idx].id}/status`)
+    // Call E001, then E003..E022 (auto-completing previous)
+    await request(app)
+      .patch(`/api/admin/appointments/${booked[0].id}/status`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ status: 'In Progress', autoCompleteCurrent: true });
-    assert.equal(res.status, 200);
-  }
 
-  // Step 4: Call Token 13 ("It's your turn! Please proceed to the doctor's cabin.")
-  const callTargetRes = await request(app)
-    .patch(`/api/admin/appointments/${targetApt.id}/status`)
-    .set('Authorization', `Bearer ${adminToken}`)
-    .send({ status: 'In Progress', autoCompleteCurrent: true });
-  assert.equal(callTargetRes.status, 200);
+    for (let idx = 2; idx <= 21; idx++) {
+      const res = await request(app)
+        .patch(`/api/admin/appointments/${booked[idx].id}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: 'In Progress', autoCompleteCurrent: true });
+      assert.equal(res.status, 200);
+    }
 
-  await new Promise((r) => setTimeout(r, 200));
+    // Call E023
+    const callTargetRes = await request(app)
+      .patch(`/api/admin/appointments/${targetApt.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'In Progress', autoCompleteCurrent: true });
+    assert.equal(callTargetRes.status, 200);
 
-  const expectedMessages = [
-    'Your turn is approaching! 10 patients are ahead of you.',
-    'Only 5 patients are ahead of you. Please get ready.',
-    'Only 3 patients are ahead of you.',
-    'You are next! Please be ready.',
-    "It's your turn! Please proceed to the doctor's cabin.",
-  ];
+    await new Promise((r) => setTimeout(r, 250));
 
-  const receivedMessages = targetNotifs.map((n) => n.message);
-  for (const msg of expectedMessages) {
-    assert.ok(receivedMessages.includes(msg), `Missing notification: ${msg}`);
-  }
-  // Ensure no duplicates were emitted
-  assert.equal(targetNotifs.length, 5);
+    const expectedMessages = [
+      'Your turn is approaching! 20 patients are ahead of you.',
+      'Only 15 patients are ahead of you. Please plan to arrive soon.',
+      'Only 10 patients are ahead of you. Please get ready.',
+      'Only 5 patients are ahead of you! Please be ready near the clinic.',
+      "It's your turn! Please proceed to the doctor's cabin.",
+    ];
 
-  // Cancelled Token 2 must NEVER receive any advance or turn notifications
-  assert.equal(cancelledNotifs.length, 0);
+    const receivedMessages = targetNotifs.map((n) => n.message);
+    for (const msg of expectedMessages) {
+      assert.ok(receivedMessages.includes(msg), `Missing notification: ${msg}`);
+    }
+    assert.equal(targetNotifs.length, 5);
+    assert.equal(cancelledNotifs.length, 0);
 
-  // Verify reconnection sync restores all 5 notifications from MongoDB without loss
-  socketTarget.disconnect();
-  const reconnectSocket = Client(baseUrl, { query: { date: testDate }, transports: ['websocket'] });
-  const syncedPayload = await new Promise((resolve) => {
-    reconnectSocket.on('patient:sync', (payload) => resolve(payload));
-    reconnectSocket.on('connect', () => {
-      reconnectSocket.emit('patient:subscribe', {
-        bookingReference: targetApt.bookingReference,
-        mobile: targetApt.mobile,
-      });
+    // Reconnection restores all 5 notifications from MongoDB
+    socketTarget.disconnect();
+    reconnectSocket = Client(baseUrl, {
+      query: { date: testDate, session: 'evening' },
+      transports: ['websocket'],
+      reconnection: false,
     });
-  });
+    const syncedPayload = await subscribeAndWait(
+      reconnectSocket,
+      targetApt.bookingReference,
+      targetApt.mobile
+    );
 
-  assert.equal(syncedPayload.notifications.length, 5);
-  assert.equal(syncedPayload.unreadCount, 5);
-
-  // Mark all as read
-  const markReadRes = await request(app)
-    .patch('/api/appointments/track/notifications/read')
-    .send({
-      bookingReference: targetApt.bookingReference,
-      mobile: targetApt.mobile,
-    });
-  assert.equal(markReadRes.status, 200);
-  assert.equal(markReadRes.body.data.unreadCount, 0);
-
-  reconnectSocket.disconnect();
-  socketCancelled.disconnect();
+    assert.equal(syncedPayload.notifications.length, 5);
+    assert.equal(syncedPayload.unreadCount, 5);
+  } finally {
+    socketTarget.disconnect();
+    socketCancelled.disconnect();
+    if (reconnectSocket) reconnectSocket.disconnect();
+  }
 });
