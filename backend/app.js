@@ -22,16 +22,19 @@ const createApp = () => {
     .map(normalizeOrigin)
     .filter(Boolean);
 
-  // Ensure deployed Vercel production origin is allowed
-  if (!allowedOrigins.includes('https://web-clinic-ashy.vercel.app')) {
-    allowedOrigins.push('https://web-clinic-ashy.vercel.app');
-  }
+  // Ensure deployed Vercel origins (including custom/preview *.vercel.app domains) are allowed
+  const isAllowedOrigin = (cleanOrigin) => {
+    if (!cleanOrigin) return true;
+    if (allowedOrigins.includes('*') || allowedOrigins.includes(cleanOrigin)) return true;
+    if (/^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$/.test(cleanOrigin)) return true;
+    return false;
+  };
 
   app.use(
     cors({
       origin: (origin, callback) => {
         const cleanOrigin = normalizeOrigin(origin);
-        if (!cleanOrigin || allowedOrigins.includes(cleanOrigin) || allowedOrigins.includes('*')) {
+        if (isAllowedOrigin(cleanOrigin)) {
           return callback(null, true);
         }
         const corsErr = new Error('Not allowed by CORS');

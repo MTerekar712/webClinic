@@ -27,7 +27,18 @@ const startServer = async () => {
 
     const io = new Server(server, {
       cors: {
-        origin: allowedOrigins,
+        origin: (origin, callback) => {
+          const cleanOrigin = origin ? origin.trim().replace(/\/+$/, '') : '';
+          if (
+            !cleanOrigin ||
+            allowedOrigins.includes('*') ||
+            allowedOrigins.includes(cleanOrigin) ||
+            /^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$/.test(cleanOrigin)
+          ) {
+            return callback(null, true);
+          }
+          return callback(new Error('Not allowed by CORS'));
+        },
         methods: ['GET', 'POST', 'PATCH', 'PUT'],
         credentials: true,
       },
