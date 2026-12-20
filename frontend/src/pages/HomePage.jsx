@@ -294,10 +294,11 @@ export default function HomePage({ settings }) {
                 </span>
               </div>
 
-              <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
                 <button
                   type="button"
                   className={`btn btn-sm ${liveSession === 'morning' ? 'btn-primary' : 'btn-ghost'}`}
+                  style={{ flex: '1 1 150px' }}
                   onClick={() => setLiveSession('morning')}
                 >
                   <Sun size={14} />
@@ -306,6 +307,7 @@ export default function HomePage({ settings }) {
                 <button
                   type="button"
                   className={`btn btn-sm ${liveSession === 'evening' ? 'btn-primary' : 'btn-ghost'}`}
+                  style={{ flex: '1 1 150px' }}
                   onClick={() => setLiveSession('evening')}
                 >
                   <Moon size={14} />

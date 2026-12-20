@@ -315,7 +315,7 @@ export default function AdminDashboardPage() {
               <input
                 type="text"
                 className="form-input"
-                style={{ paddingLeft: 34, width: 220 }}
+                style={{ paddingLeft: 34, width: 'min(220px, 100%)' }}
                 placeholder="Search name, mobile, token"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}

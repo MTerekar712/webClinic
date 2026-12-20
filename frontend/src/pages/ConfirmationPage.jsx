@@ -130,7 +130,7 @@ export default function ConfirmationPage({ settings }) {
         </Link>
       </div>
 
-      <div className="card card-elevated" style={{ padding: 32 }}>
+      <div className="card card-elevated confirmation-card">
         <div style={{ textAlign: 'center', paddingBottom: 24, borderBottom: '1px solid var(--border)' }}>
           <div
             style={{
@@ -156,12 +156,13 @@ export default function ConfirmationPage({ settings }) {
           <div
             style={{
               marginTop: 20,
-              padding: '18px 24px',
+              padding: '18px 20px',
               background: 'var(--bg)',
               borderRadius: 'var(--radius-md)',
               border: '1px dashed var(--primary)',
               display: 'inline-block',
-              minWidth: 240,
+              width: '100%',
+              maxWidth: 320,
             }}
           >
             <div

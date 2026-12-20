@@ -216,7 +216,7 @@ export default function LiveQueuePage() {
             <strong>{selectedSession === 'morning' ? 'Morning' : 'Evening'} Session</strong>.
           </p>
 
-          <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
             <button
               type="button"
               className={`btn btn-sm ${lookupMode === 'mobile' ? 'btn-primary' : 'btn-ghost'}`}
@@ -233,13 +233,14 @@ export default function LiveQueuePage() {
             </button>
           </div>
 
-          <form onSubmit={handleTrackSubmit} style={{ display: 'flex', gap: 10 }}>
+          <form onSubmit={handleTrackSubmit} style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
             {lookupMode === 'mobile' ? (
               <input
                 type="tel"
                 inputMode="numeric"
                 maxLength={10}
                 className="form-input"
+                style={{ flex: '1 1 200px' }}
                 placeholder="Enter 10-digit mobile number"
                 value={mobileInput}
                 onChange={(e) => setMobileInput(e.target.value.replace(/\D/g, '').slice(0, 10))}
@@ -249,6 +250,7 @@ export default function LiveQueuePage() {
               <input
                 type="text"
                 className="form-input"
+                style={{ flex: '1 1 200px' }}
                 placeholder="e.g. M005 or E003"
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value.toUpperCase())}
