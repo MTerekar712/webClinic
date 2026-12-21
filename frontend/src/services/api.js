@@ -65,6 +65,10 @@ export const adminApi = {
   getProfile: () => api.get('/admin/profile').then((r) => r.data),
   getDashboard: () => api.get('/admin/dashboard').then((r) => r.data),
   getAppointments: (params) => api.get('/admin/appointments', { params }).then((r) => r.data),
+  createManualBooking: (payload) =>
+    api.post('/admin/appointments/manual', payload).then((r) => r.data),
+  updateDetails: (id, payload) =>
+    api.patch(`/admin/appointments/${id}`, payload).then((r) => r.data),
   updateStatus: (id, payload) =>
     api.patch(`/admin/appointments/${id}/status`, payload).then((r) => r.data),
   getReports: (params) => api.get('/admin/reports', { params }).then((r) => r.data),

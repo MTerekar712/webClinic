@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
 import {
   Play,
@@ -12,8 +12,12 @@ import {
   Stethoscope,
   Sun,
   Moon,
+  Plus,
+  Printer,
+  Pencil,
+  X,
 } from 'lucide-react';
-import { adminApi } from '../services/api';
+import { adminApi, appointmentApi } from '../services/api';
 import { AppointmentStatusBadge } from '../components/StatusBadge';
 import { getTodayIST, formatReadableDate, formatTimeIST } from '../utils/dateUtils';
 
@@ -31,6 +35,26 @@ export default function AdminDashboardPage() {
   const [actionBusyId, setActionBusyId] = useState(null);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
   const [selectedPatient, setSelectedPatient] = useState(null);
+
+  // Manual Token Assignment Modal state
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualForm, setManualForm] = useState({
+    patientName: '',
+    mobile: '',
+    appointmentDate: today,
+    session: 'morning',
+  });
+  const [manualAvail, setManualAvail] = useState(null);
+  const [manualSubmitting, setManualSubmitting] = useState(false);
+  const [manualError, setManualError] = useState('');
+  const [manualConfirmation, setManualConfirmation] = useState(null);
+  const manualLockRef = useRef(false);
+
+  // Edit Patient Modal state
+  const [editPatient, setEditPatient] = useState(null);
+  const [editForm, setEditForm] = useState({ patientName: '', mobile: '' });
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
 
   const loadData = useCallback(async () => {
     try {
@@ -68,6 +92,137 @@ export default function AdminDashboardPage() {
     });
     return () => socket.disconnect();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!manualOpen || !manualForm.appointmentDate) return;
+    appointmentApi
+      .getAvailability(manualForm.appointmentDate)
+      .then((res) => setManualAvail(res.data))
+      .catch(() => {});
+  }, [manualOpen, manualForm.appointmentDate]);
+
+  const openManualModal = () => {
+    setManualForm({
+      patientName: '',
+      mobile: '',
+      appointmentDate: dateFilter || today,
+      session: activeSession,
+    });
+    setManualError('');
+    setManualConfirmation(null);
+    setManualOpen(true);
+  };
+
+  const handleManualSubmit = async (e) => {
+    e.preventDefault();
+    if (manualLockRef.current || manualSubmitting) return;
+    setManualError('');
+
+    if (manualForm.patientName.trim().length < 2) {
+      setManualError('Patient full name is required (at least 2 characters).');
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(manualForm.mobile.trim())) {
+      setManualError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    if (!manualForm.appointmentDate || manualForm.appointmentDate < today) {
+      setManualError('Please select today or a future appointment date.');
+      return;
+    }
+
+    manualLockRef.current = true;
+    setManualSubmitting(true);
+    try {
+      const res = await adminApi.createManualBooking({
+        patientName: manualForm.patientName.trim(),
+        mobile: manualForm.mobile.trim(),
+        appointmentDate: manualForm.appointmentDate,
+        session: manualForm.session,
+      });
+      setManualConfirmation(res.data);
+      setActiveSession(res.data.session);
+      setDateFilter(res.data.appointmentDate);
+      await loadData();
+    } catch (err) {
+      setManualError(err.response?.data?.message || 'Unable to assign token.');
+    } finally {
+      setManualSubmitting(false);
+      manualLockRef.current = false;
+    }
+  };
+
+  const handlePrintManualToken = () => {
+    if (!manualConfirmation) return;
+    const w = window.open('', '_blank', 'width=420,height=560');
+    if (!w) {
+      window.print();
+      return;
+    }
+    w.document.write(`
+      <html>
+        <head>
+          <title>Token ${manualConfirmation.formattedToken}</title>
+          <style>
+            body { font-family: Arial, sans-serif; padding: 24px; text-align: center; color: #0f172a; }
+            .box { border: 2px dashed #1565c0; padding: 18px; border-radius: 12px; margin: 16px 0; }
+            .tok { font-size: 42px; font-weight: 800; color: #1565c0; margin: 6px 0; }
+            .row { text-align: left; margin: 8px 0; font-size: 14px; }
+          </style>
+        </head>
+        <body>
+          <h2>${manualConfirmation.clinic?.clinicName || 'Dr. Sanjay Tayade Clinic'}</h2>
+          <p>${manualConfirmation.clinic?.doctorName || 'Dr. Sanjay Tayade'}</p>
+          <div class="box">
+            <div>TOKEN NUMBER</div>
+            <div class="tok">${manualConfirmation.formattedToken}</div>
+            <div>${manualConfirmation.sessionLabel} (${manualConfirmation.sessionTiming})</div>
+          </div>
+          <div class="row"><strong>Patient:</strong> ${manualConfirmation.patientName}</div>
+          <div class="row"><strong>Mobile:</strong> ${manualConfirmation.mobile}</div>
+          <div class="row"><strong>Date:</strong> ${manualConfirmation.readableDate}</div>
+          <div class="row"><strong>Booking Ref:</strong> ${manualConfirmation.bookingReference}</div>
+          <p style="margin-top:20px;font-size:12px;color:#475569;">Please wait for your turn.</p>
+          <script>window.onload = function() { window.print(); }</script>
+        </body>
+      </html>
+    `);
+    w.document.close();
+  };
+
+  const openEditModal = (apt) => {
+    setEditPatient(apt);
+    setEditForm({ patientName: apt.patientName, mobile: apt.mobile });
+    setEditError('');
+  };
+
+  const handleEditSubmit = async (e) => {
+    e.preventDefault();
+    setEditError('');
+    if (editForm.patientName.trim().length < 2) {
+      setEditError('Patient name must be at least 2 characters.');
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(editForm.mobile.trim())) {
+      setEditError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+
+    setEditSaving(true);
+    try {
+      const res = await adminApi.updateDetails(editPatient._id, {
+        patientName: editForm.patientName.trim(),
+        mobile: editForm.mobile.trim(),
+      });
+      setFeedback({ type: 'success', text: res.message });
+      setEditPatient(null);
+      await loadData();
+    } catch (err) {
+      setEditError(err.response?.data?.message || 'Failed to update patient details.');
+    } finally {
+      setEditSaving(false);
+    }
+  };
 
   const handleStatusChange = async (id, status, autoCompleteCurrent = false) => {
     setActionBusyId(id);
@@ -115,10 +270,16 @@ export default function AdminDashboardPage() {
             {dashboard?.upcomingFuture ?? 0}
           </p>
         </div>
-        <button type="button" className="btn btn-outline btn-sm" onClick={loadData}>
-          <RefreshCw size={15} />
-          Refresh
-        </button>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-primary" onClick={openManualModal}>
+            <Plus size={18} />
+            + Give Token to Patient
+          </button>
+          <button type="button" className="btn btn-outline btn-sm" onClick={loadData}>
+            <RefreshCw size={15} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {/* Independent Morning & Evening Session Tabs */}
@@ -179,9 +340,7 @@ export default function AdminDashboardPage() {
         </div>
         <div className="queue-kpi queue-kpi-primary">
           <div className="queue-kpi-label">Current Patient</div>
-          <div className="queue-kpi-value">
-            {current ? current.formattedToken : 'None'}
-          </div>
+          <div className="queue-kpi-value">{current ? current.formattedToken : 'None'}</div>
         </div>
         <div className="queue-kpi">
           <div className="queue-kpi-label">Completed</div>
@@ -426,6 +585,15 @@ export default function AdminDashboardPage() {
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
+                          title="Edit patient details"
+                          onClick={() => openEditModal(apt)}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          title="View details"
                           onClick={() => setSelectedPatient(apt)}
                         >
                           <Eye size={13} />
@@ -439,6 +607,281 @@ export default function AdminDashboardPage() {
           </table>
         </div>
       </div>
+
+      {/* Manual Token Assignment Modal */}
+      {manualOpen && (
+        <div className="modal-backdrop" onClick={() => setManualOpen(false)}>
+          <div
+            className="modal-card"
+            style={{ maxWidth: 520, maxHeight: '92vh', overflowY: 'auto' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 16,
+              }}
+            >
+              <h2 style={{ fontSize: '1.28rem' }}>Assign Token to Patient</h2>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setManualOpen(false)}
+                aria-label="Close modal"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {manualConfirmation ? (
+              <div style={{ textAlign: 'center' }}>
+                <div className="alert alert-success" style={{ justifyContent: 'center' }}>
+                  <CheckCircle2 size={18} />
+                  <strong>Token successfully assigned!</strong>
+                </div>
+
+                <div
+                  style={{
+                    padding: '16px 20px',
+                    background: 'var(--bg)',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px dashed var(--primary)',
+                    marginBottom: 18,
+                  }}
+                >
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-light)', fontWeight: 700 }}>
+                    ASSIGNED TOKEN NUMBER
+                  </div>
+                  <div className="token-number-hero">{manualConfirmation.formattedToken}</div>
+                  <div style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--primary)' }}>
+                    {manualConfirmation.sessionLabel} ({manualConfirmation.sessionTiming})
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    textAlign: 'left',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    fontSize: '0.92rem',
+                    marginBottom: 20,
+                  }}
+                >
+                  <div>
+                    <strong>Patient Name:</strong> {manualConfirmation.patientName}
+                  </div>
+                  <div>
+                    <strong>Appointment Date:</strong> {manualConfirmation.readableDate}
+                  </div>
+                  <div>
+                    <strong>Session:</strong> {manualConfirmation.sessionLabel}
+                  </div>
+                  <div>
+                    <strong>Consultation Timing:</strong> {manualConfirmation.sessionTiming} (IST)
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handlePrintManualToken}
+                  >
+                    <Printer size={16} />
+                    Print Token Confirmation
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={openManualModal}
+                  >
+                    Assign Another
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setManualOpen(false)}
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleManualSubmit} noValidate>
+                {manualError && (
+                  <div className="alert alert-error">
+                    <AlertCircle size={18} />
+                    <span>{manualError}</span>
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label className="form-label">Patient Full Name</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g., Suresh Patil"
+                    value={manualForm.patientName}
+                    onChange={(e) =>
+                      setManualForm({ ...manualForm, patientName: e.target.value })
+                    }
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">10-Digit Mobile Number</label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    className="form-input"
+                    placeholder="e.g., 9876543210"
+                    value={manualForm.mobile}
+                    onChange={(e) =>
+                      setManualForm({
+                        ...manualForm,
+                        mobile: e.target.value.replace(/\D/g, '').slice(0, 10),
+                      })
+                    }
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Appointment Date</label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    min={today}
+                    value={manualForm.appointmentDate}
+                    onChange={(e) =>
+                      setManualForm({ ...manualForm, appointmentDate: e.target.value })
+                    }
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Session Selection</label>
+                  <div className="grid-2" style={{ gap: 10 }}>
+                    {[
+                      {
+                        key: 'morning',
+                        label: 'Morning: 11:00 AM – 2:30 PM',
+                        info: manualAvail?.morning,
+                      },
+                      {
+                        key: 'evening',
+                        label: 'Evening: 6:30 PM – 10:30 PM',
+                        info: manualAvail?.evening,
+                      },
+                    ].map((s) => (
+                      <button
+                        key={s.key}
+                        type="button"
+                        onClick={() => setManualForm({ ...manualForm, session: s.key })}
+                        style={{
+                          textAlign: 'left',
+                          padding: 10,
+                          borderRadius: 'var(--radius-sm)',
+                          border:
+                            manualForm.session === s.key
+                              ? '2px solid var(--primary)'
+                              : '1px solid var(--border)',
+                          background: manualForm.session === s.key ? '#eff6ff' : '#fff',
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>{s.label}</div>
+                        {s.info && (
+                          <div
+                            style={{
+                              fontSize: '0.76rem',
+                              marginTop: 4,
+                              color: s.info.availableTokens > 0 ? 'var(--success)' : 'var(--danger)',
+                              fontWeight: 600,
+                            }}
+                          >
+                            {s.info.availableTokens} / {s.info.capacity} tokens left
+                          </div>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-lg"
+                  style={{ width: '100%' }}
+                  disabled={manualSubmitting}
+                >
+                  {manualSubmitting ? 'Generating Token...' : 'Generate Token'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Patient Modal */}
+      {editPatient && (
+        <div className="modal-backdrop" onClick={() => setEditPatient(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ marginBottom: 14 }}>Edit Token {editPatient.formattedToken}</h3>
+            {editError && (
+              <div className="alert alert-error">
+                <AlertCircle size={17} />
+                <span>{editError}</span>
+              </div>
+            )}
+            <form onSubmit={handleEditSubmit}>
+              <div className="form-group">
+                <label className="form-label">Patient Full Name</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={editForm.patientName}
+                  onChange={(e) => setEditForm({ ...editForm, patientName: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">10-Digit Mobile Number</label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  className="form-input"
+                  value={editForm.mobile}
+                  onChange={(e) =>
+                    setEditForm({
+                      ...editForm,
+                      mobile: e.target.value.replace(/\D/g, '').slice(0, 10),
+                    })
+                  }
+                  required
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setEditPatient(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={editSaving}>
+                  {editSaving ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Patient Detail Modal */}
       {selectedPatient && (

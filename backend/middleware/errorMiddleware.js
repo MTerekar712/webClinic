@@ -30,6 +30,7 @@ const errorHandler = (err, req, res, next) => {
     success: false,
     message,
     ...(err.code ? { code: err.code } : {}),
+    ...(err.existingAppointmentId ? { existingAppointmentId: err.existingAppointmentId } : {}),
   });
 };
 

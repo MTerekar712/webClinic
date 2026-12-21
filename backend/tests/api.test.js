@@ -401,3 +401,129 @@ test('6. Advance notifications (20, 15, 10, 5, called) in Evening queue via Sock
     if (reconnectSocket) reconnectSocket.disconnect();
   }
 });
+
+test('7. Manual patient token assignment shares sequence, respects capacity & updates live queue', async () => {
+  const allDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const manualDate = getNextWorkingFutureDate(allDays, 7);
+
+  // Unauthenticated request must fail with 401
+  const unauthManual = await request(app).post('/api/admin/appointments/manual').send({
+    patientName: 'Unauthorized Walkin',
+    mobile: '9876520001',
+    appointmentDate: manualDate,
+    session: 'morning',
+  });
+  assert.equal(unauthManual.status, 401);
+
+  // Online bookings M001 and M002
+  const online1 = await request(app).post('/api/appointments/book').send({
+    patientName: 'Online One',
+    mobile: '9876520001',
+    appointmentDate: manualDate,
+    session: 'morning',
+  });
+  const online2 = await request(app).post('/api/appointments/book').send({
+    patientName: 'Online Two',
+    mobile: '9876520002',
+    appointmentDate: manualDate,
+    session: 'morning',
+  });
+  assert.equal(online1.body.data.formattedToken, 'M001');
+  assert.equal(online2.body.data.formattedToken, 'M002');
+
+  // Manual booking without bookingSource gets M003
+  const manual3 = await request(app)
+    .post('/api/admin/appointments/manual')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({
+      patientName: 'Manual Three',
+      mobile: '9876520003',
+      appointmentDate: manualDate,
+      session: 'morning',
+    });
+  assert.equal(manual3.status, 201);
+  assert.equal(manual3.body.data.formattedToken, 'M003');
+
+  // Simultaneous online + manual bookings -> M004 and M005 without duplicates
+  const [simOnline, simManual] = await Promise.all([
+    request(app).post('/api/appointments/book').send({
+      patientName: 'Sim Online',
+      mobile: '9876520004',
+      appointmentDate: manualDate,
+      session: 'morning',
+    }),
+    request(app)
+      .post('/api/admin/appointments/manual')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        patientName: 'Sim Manual',
+        mobile: '9876520005',
+        appointmentDate: manualDate,
+        session: 'morning',
+      }),
+  ]);
+  assert.equal(simOnline.status, 201);
+  assert.equal(simManual.status, 201);
+  const simTokens = [simOnline.body.data.tokenNumber, simManual.body.data.tokenNumber].sort(
+    (a, b) => a - b
+  );
+  assert.deepEqual(simTokens, [4, 5]);
+
+  // Edit manual patient details
+  const editRes = await request(app)
+    .patch(`/api/admin/appointments/${manual3.body.data.id}`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ patientName: 'Walkin Three Updated', mobile: '9876520099' });
+  assert.equal(editRes.status, 200);
+  assert.equal(editRes.body.data.patientName, 'Walkin Three Updated');
+
+  // Cancel M003 and verify next manual booking gets M006 (never reuses M003)
+  await request(app)
+    .patch(`/api/admin/appointments/${manual3.body.data.id}/status`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ status: 'Cancelled' });
+
+  const manual6 = await request(app)
+    .post('/api/admin/appointments/manual')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({
+      patientName: 'Manual Six',
+      mobile: '9876520006',
+      appointmentDate: manualDate,
+      session: 'morning',
+    });
+  assert.equal(manual6.status, 201);
+  assert.equal(manual6.body.data.formattedToken, 'M006');
+
+  // Capacity check: set morningTokenLimit to 6 -> next manual booking must be rejected with 409
+  await request(app)
+    .put('/api/admin/settings')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ morningTokenLimit: 6 });
+
+  const overCapManual = await request(app)
+    .post('/api/admin/appointments/manual')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({
+      patientName: 'Over Capacity Manual',
+      mobile: '9876520007',
+      appointmentDate: manualDate,
+      session: 'morning',
+    });
+  assert.equal(overCapManual.status, 409);
+
+  // Live queue shows M001, M002, M004, M005, M006 in order and hides mobile numbers
+  const queueRes = await request(app).get(`/api/queue/${manualDate}?session=morning`);
+  assert.equal(queueRes.status, 200);
+  assert.deepEqual(
+    queueRes.body.data.waitingTokens.map((t) => t.formattedToken),
+    ['M001', 'M002', 'M004', 'M005', 'M006']
+  );
+  assert.equal(JSON.stringify(queueRes.body.data).includes('9876520001'), false);
+
+  // Restore default limit
+  await request(app)
+    .put('/api/admin/settings')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ morningTokenLimit: 21 });
+});

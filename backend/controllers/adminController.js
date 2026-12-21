@@ -2,8 +2,10 @@ const jwt = require('jsonwebtoken');
 const { validationResult } = require('express-validator');
 const Admin = require('../models/Admin');
 const Appointment = require('../models/Appointment');
+const Patient = require('../models/Patient');
 const { getClinicSettings } = require('../services/settingsService');
 const { getSessionAvailability } = require('../services/tokenService');
+const { createAppointmentBooking } = require('../services/bookingService');
 const { evaluateAndNotifyQueuePatients } = require('../services/notificationService');
 const { emitQueueUpdate } = require('../sockets/queueSocket');
 const {
@@ -222,6 +224,7 @@ exports.getAppointments = async (req, res, next) => {
         return {
           ...apt,
           session: s,
+          bookingSource: apt.bookingSource || 'online',
           formattedToken: formatTokenNumber(apt.tokenNumber, s),
         };
       }),
@@ -230,6 +233,106 @@ exports.getAppointments = async (req, res, next) => {
         page: pageNum,
         limit: limitNum,
         pages: Math.ceil(total / limitNum),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.createManualBooking = async (req, res, next) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        message: errors.array()[0].msg,
+        errors: errors.array(),
+      });
+    }
+
+    const data = await createAppointmentBooking({
+      patientName: req.body.patientName.trim(),
+      mobile: req.body.mobile.trim(),
+      appointmentDate: req.body.appointmentDate.trim(),
+      session: String(req.body.session || '').trim().toLowerCase(),
+      isManualAdmin: true,
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: 'Token successfully assigned!',
+      data,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.updateAppointmentDetails = async (req, res, next) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        message: errors.array()[0].msg,
+      });
+    }
+
+    const appointment = await Appointment.findById(req.params.id);
+    if (!appointment) {
+      return res.status(404).json({
+        success: false,
+        message: 'Appointment not found.',
+      });
+    }
+
+    const newName = req.body.patientName !== undefined ? req.body.patientName.trim() : appointment.patientName;
+    const newMobile = req.body.mobile !== undefined ? req.body.mobile.trim() : appointment.mobile;
+    const aptSession = appointment.session || 'morning';
+
+    if (
+      newMobile !== appointment.mobile &&
+      (appointment.status === 'Waiting' || appointment.status === 'In Progress')
+    ) {
+      const conflict = await Appointment.findOne({
+        appointmentDate: appointment.appointmentDate,
+        session: aptSession,
+        mobile: newMobile,
+        status: { $in: ['Waiting', 'In Progress'] },
+        _id: { $ne: appointment._id },
+      });
+      if (conflict) {
+        return res.status(409).json({
+          success: false,
+          message: `Mobile ${newMobile} already has an active token (${formatTokenNumber(
+            conflict.tokenNumber,
+            aptSession
+          )}) in this session.`,
+        });
+      }
+    }
+
+    appointment.patientName = newName;
+    appointment.mobile = newMobile;
+    await appointment.save();
+
+    await Patient.findOneAndUpdate(
+      { mobile: newMobile },
+      { name: newName },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    await emitQueueUpdate(appointment.appointmentDate, aptSession);
+
+    return res.json({
+      success: true,
+      message: `Token ${formatTokenNumber(appointment.tokenNumber, aptSession)} updated successfully.`,
+      data: {
+        ...appointment.toObject(),
+        session: aptSession,
+        bookingSource: appointment.bookingSource || 'online',
+        formattedToken: formatTokenNumber(appointment.tokenNumber, aptSession),
       },
     });
   } catch (err) {

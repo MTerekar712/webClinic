@@ -7,10 +7,14 @@ const ClinicSettings = require('../models/ClinicSettings');
  * Preserves all existing appointments, counters, and patient records.
  */
 const migrateLegacyData = async () => {
-  // 1. Backfill missing session on existing Appointment documents
+  // 1. Backfill missing session & bookingSource on existing Appointment documents
   await Appointment.updateMany(
     { $or: [{ session: { $exists: false } }, { session: null }] },
     { $set: { session: 'morning' } }
+  );
+  await Appointment.updateMany(
+    { $or: [{ bookingSource: { $exists: false } }, { bookingSource: null }] },
+    { $set: { bookingSource: 'online' } }
   );
 
   // 2. Backfill missing session on existing DailyTokenCounter documents

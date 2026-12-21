@@ -5,6 +5,8 @@ const {
   getProfile,
   getDashboard,
   getAppointments,
+  createManualBooking,
+  updateAppointmentDetails,
   updateAppointmentStatus,
   getReports,
 } = require('../controllers/adminController');
@@ -31,6 +33,49 @@ router.use(protectAdmin);
 router.get('/profile', getProfile);
 router.get('/dashboard', getDashboard);
 router.get('/appointments', getAppointments);
+
+router.post(
+  '/appointments/manual',
+  [
+    body('patientName')
+      .trim()
+      .notEmpty()
+      .withMessage('Patient full name is required.')
+      .isLength({ min: 2, max: 100 })
+      .withMessage('Patient name must be between 2 and 100 characters.'),
+    body('mobile')
+      .trim()
+      .matches(/^[6-9]\d{9}$/)
+      .withMessage('Please enter a valid 10-digit Indian mobile number.'),
+    body('appointmentDate')
+      .trim()
+      .matches(/^\d{4}-\d{2}-\d{2}$/)
+      .withMessage('Appointment date must be in YYYY-MM-DD format.'),
+    body('session')
+      .trim()
+      .toLowerCase()
+      .isIn(['morning', 'evening'])
+      .withMessage('Please select either Morning or Evening session.'),
+  ],
+  createManualBooking
+);
+
+router.patch(
+  '/appointments/:id',
+  [
+    body('patientName')
+      .optional()
+      .trim()
+      .isLength({ min: 2, max: 100 })
+      .withMessage('Patient name must be between 2 and 100 characters.'),
+    body('mobile')
+      .optional()
+      .trim()
+      .matches(/^[6-9]\d{9}$/)
+      .withMessage('Please enter a valid 10-digit Indian mobile number.'),
+  ],
+  updateAppointmentDetails
+);
 
 router.patch(
   '/appointments/:id/status',

@@ -1,61 +1,21 @@
 const { validationResult } = require('express-validator');
 const Appointment = require('../models/Appointment');
-const Patient = require('../models/Patient');
 const Notification = require('../models/Notification');
 const { getClinicSettings } = require('../services/settingsService');
-const { allocateNextToken, getSessionAvailability } = require('../services/tokenService');
+const { getSessionAvailability } = require('../services/tokenService');
+const {
+  formatAppointmentResponse,
+  createAppointmentBooking,
+} = require('../services/bookingService');
 const { getPatientQueuePosition } = require('../services/queueService');
 const { getNotificationsForAppointment } = require('../services/notificationService');
-const { emitQueueUpdate } = require('../sockets/queueSocket');
 const {
   getTodayIST,
   isValidDateString,
   isPastDateIST,
   getWeekdayIST,
-  formatTokenNumber,
-  formatReadableDateIST,
 } = require('../utils/dateUtils');
-const {
-  SESSIONS,
-  isValidSession,
-  getSessionCapacity,
-  validateSessionBookingWindow,
-} = require('../utils/sessionUtils');
-
-const formatAppointmentResponse = (doc, settings) => {
-  const session = doc.session || 'morning';
-  const sessionCfg = SESSIONS[session] || SESSIONS.morning;
-  return {
-    id: doc._id,
-    bookingReference: doc.bookingReference,
-    trackingPath: `/track/${doc.bookingReference}`,
-    patientName: doc.patientName,
-    mobile: doc.mobile,
-    tokenNumber: doc.tokenNumber,
-    session,
-    sessionLabel: sessionCfg.label,
-    sessionTiming: sessionCfg.displayTiming,
-    formattedToken: formatTokenNumber(doc.tokenNumber, session),
-    appointmentDate: doc.appointmentDate,
-    readableDate: formatReadableDateIST(doc.appointmentDate),
-    status: doc.status,
-    bookingTime: doc.bookingTime,
-    createdAt: doc.createdAt,
-    clinic: settings
-      ? {
-          clinicName: settings.clinicName,
-          doctorName: settings.doctorName,
-          address: settings.address,
-          contactNumber: settings.contactNumber,
-          googleMapsUrl: settings.googleMapsUrl,
-          morningStartTime: settings.morningStartTime || '11:00',
-          morningEndTime: settings.morningEndTime || '14:30',
-          eveningStartTime: settings.eveningStartTime || '18:30',
-          eveningEndTime: settings.eveningEndTime || '22:30',
-        }
-      : undefined,
-  };
-};
+const { validateSessionBookingWindow } = require('../utils/sessionUtils');
 
 exports.getAvailability = async (req, res, next) => {
   try {
@@ -132,134 +92,19 @@ exports.bookAppointment = async (req, res, next) => {
       });
     }
 
-    const patientName = req.body.patientName.trim();
-    const mobile = req.body.mobile.trim();
-    const appointmentDate = req.body.appointmentDate.trim();
-    const session = String(req.body.session || '').trim().toLowerCase();
-
-    if (!isValidDateString(appointmentDate)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid appointment date format. Use YYYY-MM-DD.',
-      });
-    }
-
-    if (!isValidSession(session)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please select a valid session: morning or evening.',
-      });
-    }
-
-    const settings = await getClinicSettings();
-
-    if (!settings.bookingEnabled) {
-      return res.status(403).json({
-        success: false,
-        message: 'Online token bookings are currently paused by the clinic.',
-      });
-    }
-
-    const todayIST = getTodayIST();
-    if (isPastDateIST(appointmentDate)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Past dates cannot be selected for booking.',
-      });
-    }
-
-    if (appointmentDate > todayIST && !settings.futureBookingEnabled) {
-      return res.status(403).json({
-        success: false,
-        message: 'Future date bookings are currently disabled. Please book for today.',
-      });
-    }
-
-    const weekday = getWeekdayIST(appointmentDate);
-    if (!settings.workingDays.includes(weekday)) {
-      return res.status(400).json({
-        success: false,
-        message: `The clinic is closed on ${weekday}s. Please select a working day.`,
-      });
-    }
-
-    const windowCheck = validateSessionBookingWindow(appointmentDate, session);
-    if (!windowCheck.valid) {
-      return res.status(400).json({
-        success: false,
-        message: windowCheck.message,
-      });
-    }
-
-    // Prevent duplicate active bookings for the same mobile number, date, and session
-    const existingActive = await Appointment.findOne({
-      appointmentDate,
-      session,
-      mobile,
-      status: { $in: ['Waiting', 'In Progress'] },
+    const data = await createAppointmentBooking({
+      patientName: req.body.patientName.trim(),
+      mobile: req.body.mobile.trim(),
+      appointmentDate: req.body.appointmentDate.trim(),
+      session: String(req.body.session || '').trim().toLowerCase(),
+      bookingSource: 'online',
+      isManualAdmin: false,
     });
-
-    if (existingActive) {
-      return res.status(409).json({
-        success: false,
-        message: `An active token (Token ${formatTokenNumber(
-          existingActive.tokenNumber,
-          session
-        )}) is already booked for this mobile number in the ${SESSIONS[session].label} on ${formatReadableDateIST(
-          appointmentDate
-        )}.`,
-        existingAppointmentId: existingActive._id,
-      });
-    }
-
-    await Patient.findOneAndUpdate(
-      { mobile },
-      { name: patientName },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-
-    const sessionCapacity = getSessionCapacity(session, settings);
-    const tokenNumber = await allocateNextToken(appointmentDate, session, sessionCapacity);
-
-    const [aheadWaitingCount, hasInProgress] = await Promise.all([
-      Appointment.countDocuments({
-        appointmentDate,
-        session,
-        status: 'Waiting',
-        tokenNumber: { $lt: tokenNumber },
-      }),
-      Appointment.exists({ appointmentDate, session, status: 'In Progress' }),
-    ]);
-    const initialWaitMinutes =
-      (aheadWaitingCount + (hasInProgress ? 1 : 0)) * (settings.averageConsultationTime || 10);
-
-    let appointment;
-    try {
-      appointment = await Appointment.create({
-        patientName,
-        mobile,
-        tokenNumber,
-        session,
-        appointmentDate,
-        status: 'Waiting',
-        lastNotifiedWaitMinutes: initialWaitMinutes,
-      });
-    } catch (err) {
-      if (err.code === 11000) {
-        return res.status(409).json({
-          success: false,
-          message: 'Duplicate booking detected for this mobile number, date, and session.',
-        });
-      }
-      throw err;
-    }
-
-    await emitQueueUpdate(appointmentDate, session);
 
     return res.status(201).json({
       success: true,
       message: 'Appointment token booked successfully.',
-      data: formatAppointmentResponse(appointment, settings),
+      data,
     });
   } catch (err) {
     next(err);

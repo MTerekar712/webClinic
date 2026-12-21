@@ -46,6 +46,12 @@ const appointmentSchema = new mongoose.Schema({
     enum: ['Waiting', 'In Progress', 'Completed', 'Cancelled'],
     default: 'Waiting',
   },
+  bookingSource: {
+    type: String,
+    enum: ['online', 'walk_in', 'doctor_assigned'],
+    default: 'online',
+    required: true,
+  },
   bookingTime: {
     type: Date,
     default: Date.now,
