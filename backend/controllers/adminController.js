@@ -70,6 +70,45 @@ exports.getProfile = async (req, res) => {
   });
 };
 
+exports.changePassword = async (req, res, next) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        message: errors.array()[0].msg,
+      });
+    }
+
+    const { currentPassword, newPassword } = req.body;
+    const admin = await Admin.findById(req.admin._id).select('+password');
+    if (!admin) {
+      return res.status(404).json({
+        success: false,
+        message: 'Admin account not found.',
+      });
+    }
+
+    const isMatch = await admin.comparePassword(currentPassword);
+    if (!isMatch) {
+      return res.status(401).json({
+        success: false,
+        message: 'Current password is incorrect.',
+      });
+    }
+
+    admin.password = newPassword; // Hashed via pre('save') bcrypt hook
+    await admin.save();
+
+    return res.json({
+      success: true,
+      message: 'Admin password updated successfully.',
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 const buildSessionSummary = (appointments, availability) => {
   const waiting = appointments.filter((a) => a.status === 'Waiting');
   const inProgress = appointments.find((a) => a.status === 'In Progress') || null;

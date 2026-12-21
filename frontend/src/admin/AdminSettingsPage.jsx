@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Save, AlertCircle, CheckCircle2, Info } from 'lucide-react';
-import { settingsApi } from '../services/api';
+import { Save, AlertCircle, CheckCircle2, Info, Lock } from 'lucide-react';
+import { settingsApi, adminApi } from '../services/api';
 
 const ALL_WEEKDAYS = [
   'Monday',
@@ -16,6 +16,14 @@ export default function AdminSettingsPage({ onSettingsSaved }) {
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
+
+  const [pwForm, setPwForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwFeedback, setPwFeedback] = useState({ type: '', text: '' });
 
   useEffect(() => {
     settingsApi
@@ -315,6 +323,97 @@ export default function AdminSettingsPage({ onSettingsSaved }) {
           </button>
         </div>
       </form>
+
+      {/* Change Admin Password Section */}
+      <div className="card" style={{ marginTop: 24 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <Lock size={19} color="var(--primary)" />
+          <h2 style={{ fontSize: '1.2rem' }}>Change Admin Password</h2>
+        </div>
+        <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem', marginBottom: 16 }}>
+          Update your login password securely. Passwords are always hashed with bcrypt.
+        </p>
+
+        {pwFeedback.text && (
+          <div className={`alert ${pwFeedback.type === 'error' ? 'alert-error' : 'alert-success'}`}>
+            {pwFeedback.type === 'error' ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
+            <span>{pwFeedback.text}</span>
+          </div>
+        )}
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setPwFeedback({ type: '', text: '' });
+            if (pwForm.newPassword.length < 6) {
+              setPwFeedback({ type: 'error', text: 'New password must be at least 6 characters.' });
+              return;
+            }
+            if (pwForm.newPassword !== pwForm.confirmPassword) {
+              setPwFeedback({ type: 'error', text: 'New passwords do not match.' });
+              return;
+            }
+            setPwSaving(true);
+            try {
+              const res = await adminApi.changePassword({
+                currentPassword: pwForm.currentPassword,
+                newPassword: pwForm.newPassword,
+              });
+              setPwFeedback({ type: 'success', text: res.message });
+              setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+            } catch (err) {
+              setPwFeedback({
+                type: 'error',
+                text: err.response?.data?.message || 'Failed to update password.',
+              });
+            } finally {
+              setPwSaving(false);
+            }
+          }}
+        >
+          <div className="grid-3" style={{ gap: 14 }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Current Password</label>
+              <input
+                type="password"
+                className="form-input"
+                value={pwForm.currentPassword}
+                onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
+                required
+              />
+            </div>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">New Password</label>
+              <input
+                type="password"
+                className="form-input"
+                minLength={6}
+                value={pwForm.newPassword}
+                onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
+                required
+              />
+            </div>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Confirm New Password</label>
+              <input
+                type="password"
+                className="form-input"
+                minLength={6}
+                value={pwForm.confirmPassword}
+                onChange={(e) => setPwForm({ ...pwForm, confirmPassword: e.target.value })}
+                required
+              />
+            </div>
+          </div>
+
+          <div style={{ marginTop: 16 }}>
+            <button type="submit" className="btn btn-outline" disabled={pwSaving}>
+              <Lock size={16} />
+              {pwSaving ? 'Updating Password...' : 'Update Password'}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

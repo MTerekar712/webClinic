@@ -76,10 +76,11 @@ test('1. Health check & Dr. Sanjay Tayade Clinic settings with auto capacity', a
   assert.equal(settingsRes.body.data.eveningCapacity, 24); // floor(240 / 10)
 });
 
-test('2. Admin login & protected route enforcement', async () => {
+test('2. Admin login (username & email) & protected route enforcement', async () => {
   const unauthRes = await request(app).get('/api/admin/dashboard');
   assert.equal(unauthRes.status, 401);
 
+  // Login using username
   const loginRes = await request(app).post('/api/admin/login').send({
     identifier: 'testadmin',
     password: 'TestPassword123!',
@@ -87,6 +88,14 @@ test('2. Admin login & protected route enforcement', async () => {
   assert.equal(loginRes.status, 200);
   assert.ok(loginRes.body.token);
   adminToken = loginRes.body.token;
+
+  // Login using email
+  const emailLoginRes = await request(app).post('/api/admin/login').send({
+    identifier: 'testadmin@clinic.com',
+    password: 'TestPassword123!',
+  });
+  assert.equal(emailLoginRes.status, 200);
+  assert.ok(emailLoginRes.body.token);
 });
 
 test('3. Morning & Evening concurrent bookings, future date reset, and duplicate protection', async () => {
@@ -526,4 +535,63 @@ test('7. Manual patient token assignment shares sequence, respects capacity & up
     .put('/api/admin/settings')
     .set('Authorization', `Bearer ${adminToken}`)
     .send({ morningTokenLimit: 21 });
+});
+
+test('8. Existing admin env sync & secure password change with bcrypt', async () => {
+  const Admin = require('../models/Admin');
+  const Appointment = require('../models/Appointment');
+  const beforeAppointments = await Appointment.countDocuments();
+
+  // Simulate updating env vars on Render/server restart
+  process.env.ADMIN_USERNAME = 'drtayade';
+  process.env.ADMIN_EMAIL = 'drtayade@clinic.com';
+  process.env.ADMIN_PASSWORD = 'NewEnvPassword456!';
+
+  await ensureDefaultAdminAndSettings();
+
+  // Must not create duplicate admin or delete any appointments
+  const adminCount = await Admin.countDocuments();
+  assert.equal(adminCount, 1);
+  const afterAppointments = await Appointment.countDocuments();
+  assert.equal(afterAppointments, beforeAppointments);
+
+  // Verify password in MongoDB is bcrypt-hashed (never plain-text)
+  const dbAdmin = await Admin.findOne().select('+password');
+  assert.notEqual(dbAdmin.password, 'NewEnvPassword456!');
+  assert.ok(dbAdmin.password.startsWith('$2'));
+
+  // Login works with both new username and new email
+  const userLogin = await request(app).post('/api/admin/login').send({
+    identifier: 'drtayade',
+    password: 'NewEnvPassword456!',
+  });
+  assert.equal(userLogin.status, 200);
+
+  const emailLogin = await request(app).post('/api/admin/login').send({
+    identifier: 'drtayade@clinic.com',
+    password: 'NewEnvPassword456!',
+  });
+  assert.equal(emailLogin.status, 200);
+  const newToken = emailLogin.body.token;
+
+  // Reject wrong current password
+  const badChange = await request(app)
+    .put('/api/admin/change-password')
+    .set('Authorization', `Bearer ${newToken}`)
+    .send({ currentPassword: 'WrongPassword', newPassword: 'UpdatedPassword789!' });
+  assert.equal(badChange.status, 401);
+
+  // Change password securely
+  const goodChange = await request(app)
+    .put('/api/admin/change-password')
+    .set('Authorization', `Bearer ${newToken}`)
+    .send({ currentPassword: 'NewEnvPassword456!', newPassword: 'UpdatedPassword789!' });
+  assert.equal(goodChange.status, 200);
+
+  // Login with new password succeeds
+  const finalLogin = await request(app).post('/api/admin/login').send({
+    identifier: 'drtayade',
+    password: 'UpdatedPassword789!',
+  });
+  assert.equal(finalLogin.status, 200);
 });

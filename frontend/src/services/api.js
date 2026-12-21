@@ -63,6 +63,7 @@ export const queueApi = {
 export const adminApi = {
   login: (payload) => api.post('/admin/login', payload).then((r) => r.data),
   getProfile: () => api.get('/admin/profile').then((r) => r.data),
+  changePassword: (payload) => api.put('/admin/change-password', payload).then((r) => r.data),
   getDashboard: () => api.get('/admin/dashboard').then((r) => r.data),
   getAppointments: (params) => api.get('/admin/appointments', { params }).then((r) => r.data),
   createManualBooking: (payload) =>

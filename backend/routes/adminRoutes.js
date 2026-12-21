@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const {
   login,
   getProfile,
+  changePassword,
   getDashboard,
   getAppointments,
   createManualBooking,
@@ -31,6 +32,16 @@ router.post(
 router.use(protectAdmin);
 
 router.get('/profile', getProfile);
+router.put(
+  '/change-password',
+  [
+    body('currentPassword').notEmpty().withMessage('Current password is required.'),
+    body('newPassword')
+      .isLength({ min: 6 })
+      .withMessage('New password must be at least 6 characters long.'),
+  ],
+  changePassword
+);
 router.get('/dashboard', getDashboard);
 router.get('/appointments', getAppointments);
 
